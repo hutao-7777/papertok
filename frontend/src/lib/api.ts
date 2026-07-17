@@ -1,4 +1,4 @@
-import type { PaperWithQuality, SearchResult, UserStats } from "./types";
+import type { PaperWithQuality, SearchResult, UserStats, Subscription } from "./types";
 
 const BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
 
@@ -45,4 +45,18 @@ export const api = {
     }),
 
   getStats: () => request<UserStats>("/api/stats"),
+
+  getSubscriptions: () => request<Subscription[]>("/api/subscriptions"),
+
+  createSubscription: (data: Partial<Subscription>) =>
+    request<{ id: number }>("/api/subscriptions", {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
+
+  exportPapers: (ids: string[], format: "bibtex" | "csv" | "json") =>
+    request<Blob>("/api/export", {
+      method: "POST",
+      body: JSON.stringify({ ids, format }),
+    }),
 };
