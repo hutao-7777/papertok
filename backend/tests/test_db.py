@@ -431,7 +431,7 @@ def test_add_user_interest(chroma_store: VectorStore):
     chroma_store.add_user_interest(embedding)
 
     collection = chroma_store.get_or_create_user_collection()
-    result = collection.get(ids=["user"])
+    result = collection.get(ids=["user"], include=["embeddings"])
     assert result["ids"] == ["user"]
     assert result["embeddings"] is not None
     assert len(result["embeddings"][0]) == 128

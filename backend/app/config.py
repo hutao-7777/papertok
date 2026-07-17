@@ -3,12 +3,10 @@
 Priority: environment variables > SQLite settings table > built-in defaults.
 """
 
-from __future__ import annotations
-
 import os
 import sqlite3
 from dataclasses import dataclass, fields
-from typing import Any
+from typing import Any, Optional
 
 
 # ---------------------------------------------------------------------------
@@ -103,7 +101,7 @@ class AgentConfig:
     # ------------------------------------------------------------------
 
     @classmethod
-    def load(cls, db_path: str | None = None) -> "AgentConfig":
+    def load(cls, db_path: Optional[str] = None) -> "AgentConfig":
         """Load configuration from environment → SQLite → defaults.
 
         Resolution order (highest priority first):

@@ -56,6 +56,12 @@ export interface Subscription {
   enabled: boolean;
 }
 
+export interface Recommendation {
+  paper: PaperWithQuality;
+  reason: string;
+  strategy: string;
+}
+
 export interface UserStats {
   total_searches: number;
   total_likes: number;
