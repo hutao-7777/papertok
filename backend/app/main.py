@@ -1,9 +1,11 @@
 """PaperAgent - FastAPI application entry point."""
 
 import asyncio
+import sys
+import time
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from .config import AgentConfig
@@ -58,6 +60,17 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def log_requests(request: Request, call_next):
+    start = time.time()
+    response = await call_next(request)
+    duration = time.time() - start
+    # Log to stderr (won't interfere with SSE)
+    print(f"[{response.status_code}] {request.method} {request.url.path} ({duration:.2f}s)", file=sys.stderr)
+    return response
+
 
 app.include_router(search.router, prefix="/api")
 app.include_router(papers.router, prefix="/api")

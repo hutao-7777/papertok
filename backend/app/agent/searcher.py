@@ -140,7 +140,7 @@ class SearchAgent:
 
         await self._emit({
             "type": "result",
-            "ranked": ranked,
+            "ranked_count": len(ranked),
             "total": total,
             "iterations": len(history),
             "query": query,

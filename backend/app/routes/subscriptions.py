@@ -27,6 +27,16 @@ async def get_subscriptions(request: Request):
     return subs
 
 
+@router.get("/subscriptions/{sub_id}")
+async def get_subscription(sub_id: int, request: Request):
+    """Get a single subscription by ID."""
+    subs = await request.app.state.db.get_subscriptions()
+    for s in subs:
+        if s["id"] == sub_id:
+            return s
+    raise HTTPException(status_code=404, detail="订阅不存在")
+
+
 @router.post("/subscriptions")
 async def create_subscription(req: SubscriptionCreate, request: Request):
     """Create a new subscription."""

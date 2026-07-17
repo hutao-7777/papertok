@@ -32,16 +32,32 @@ async def search_stream(req: SearchRequest, request: Request):
         queue: asyncio.Queue = asyncio.Queue()
 
         def handler(event):
-            queue.put_nowait(event)
+            try:
+                queue.put_nowait(event)
+            except asyncio.QueueFull:
+                pass
 
         agent.on_event(handler)
+
+        # Run the search in a background task so events stream as they arrive
+        search_task = asyncio.create_task(agent.search(req.question))
+
         try:
-            result = await agent.search(req.question)
-            # Drain all queued events first
-            while not queue.empty():
-                evt = queue.get_nowait()
-                yield f"event: {evt['type']}\ndata: {json.dumps(evt, ensure_ascii=False)}\n\n"
-            # Then yield the final result
+            # Stream events as they arrive, until the search completes
+            while not search_task.done() or not queue.empty():
+                try:
+                    evt = queue.get_nowait()
+                    yield f"event: {evt['type']}\ndata: {json.dumps(evt, ensure_ascii=False)}\n\n"
+                except asyncio.QueueFull:
+                    pass
+                except asyncio.QueueEmpty:
+                    # No events yet, wait briefly for more
+                    await asyncio.sleep(0.05)
+
+            # Get the final result (which may have raised)
+            result = await search_task
+
+            # Yield the final result event
             yield f"event: result\ndata: {json.dumps(result, ensure_ascii=False)}\n\n"
         finally:
             agent._event_handlers.remove(handler)

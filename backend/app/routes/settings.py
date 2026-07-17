@@ -45,7 +45,6 @@ async def update_settings(req: SettingsUpdate, request: Request):
 @router.post("/settings/test-llm")
 async def test_llm(req: TestLLMRequest, request: Request):
     """Test an LLM connection with the provided credentials."""
-    from ..llm.base import LLMClient
     from ..llm.deepseek import DeepSeekChatClient
 
     # Create a temporary config-like object for the test client
