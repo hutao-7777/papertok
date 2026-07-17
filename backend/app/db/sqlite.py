@@ -119,12 +119,15 @@ class Database:
         Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
         self._conn = await aiosqlite.connect(self.db_path)
         self._conn.row_factory = aiosqlite.Row
+        await self._conn.execute("PRAGMA journal_mode=WAL")
+        await self._conn.execute("PRAGMA busy_timeout=5000")
         await self._conn.executescript(SCHEMA_SQL)
         await self._conn.commit()
 
     async def close(self):
         if self._conn:
             await self._conn.close()
+            self._conn = None
 
     @property
     def conn(self) -> aiosqlite.Connection:
@@ -135,9 +138,10 @@ class Database:
     # ── Paper Cache ────────────────────────────────────────────────────────
 
     async def cache_paper(self, paper: dict) -> None:
-        """INSERT OR REPLACE a paper into cache."""
+        """Insert a paper into cache, updating all fields except ``created_at``
+        on conflict (the first-seen timestamp is preserved)."""
         await self.conn.execute(
-            """INSERT OR REPLACE INTO paper_cache (
+            """INSERT INTO paper_cache (
                 arxiv_id, title, authors_json, abstract, year,
                 primary_category, categories_json, doi, pdf_url,
                 published, updated, comment, journal_ref,
@@ -151,7 +155,27 @@ class Database:
                 :quality_score, :quality_reasoning, :quality_novelty,
                 :quality_rigor, :quality_impact, :quality_timestamp,
                 :raw_json, datetime('now')
-            )""",
+            ) ON CONFLICT(arxiv_id) DO UPDATE SET
+                title = excluded.title,
+                authors_json = excluded.authors_json,
+                abstract = excluded.abstract,
+                year = excluded.year,
+                primary_category = excluded.primary_category,
+                categories_json = excluded.categories_json,
+                doi = excluded.doi,
+                pdf_url = excluded.pdf_url,
+                published = excluded.published,
+                updated = excluded.updated,
+                comment = excluded.comment,
+                journal_ref = excluded.journal_ref,
+                quality_score = excluded.quality_score,
+                quality_reasoning = excluded.quality_reasoning,
+                quality_novelty = excluded.quality_novelty,
+                quality_rigor = excluded.quality_rigor,
+                quality_impact = excluded.quality_impact,
+                quality_timestamp = excluded.quality_timestamp,
+                raw_json = excluded.raw_json,
+                updated_at = datetime('now')""",
             {
                 "arxiv_id": paper.get("arxiv_id", ""),
                 "title": paper.get("title", ""),
@@ -191,16 +215,19 @@ class Database:
         """Batch get cached papers. Returns {arxiv_id: paper_dict}."""
         if not arxiv_ids:
             return {}
-        placeholders = ",".join("?" for _ in arxiv_ids)
-        cursor = await self.conn.execute(
-            f"SELECT * FROM paper_cache WHERE arxiv_id IN ({placeholders})",
-            tuple(arxiv_ids),
-        )
-        rows = await cursor.fetchall()
         result: dict[str, dict] = {}
-        for row in rows:
-            d = dict(row)
-            result[d["arxiv_id"]] = _unpack_paper_row(d)
+        # SQLite caps the number of host parameters, so chunk the IN query.
+        for i in range(0, len(arxiv_ids), 500):
+            chunk = arxiv_ids[i:i + 500]
+            placeholders = ",".join("?" for _ in chunk)
+            cursor = await self.conn.execute(
+                f"SELECT * FROM paper_cache WHERE arxiv_id IN ({placeholders})",
+                tuple(chunk),
+            )
+            rows = await cursor.fetchall()
+            for row in rows:
+                d = dict(row)
+                result[d["arxiv_id"]] = _unpack_paper_row(d)
         return result
 
     async def update_quality_scores(self, scores: dict[str, dict]) -> None:
@@ -238,9 +265,14 @@ class Database:
         if count <= max_entries:
             return 0
         excess = count - max_entries
+        # Never prune papers the user liked or bookmarked.
         await self.conn.execute(
             """DELETE FROM paper_cache WHERE arxiv_id IN (
                 SELECT arxiv_id FROM paper_cache
+                WHERE arxiv_id NOT IN (
+                    SELECT DISTINCT arxiv_id FROM preference_events
+                    WHERE event_type IN ('like', 'bookmark')
+                )
                 ORDER BY created_at ASC LIMIT ?
             )""",
             (excess,),
@@ -321,6 +353,25 @@ class Database:
         )
         rows = await cursor.fetchall()
         return [r["arxiv_id"] for r in rows]
+
+    async def clear_all_preferences(self) -> int:
+        """Delete ALL preference events and reset user profile interactions.
+        Returns the number of deleted events."""
+        cursor = await self.conn.execute("SELECT COUNT(*) FROM preference_events")
+        count = (await cursor.fetchone())[0]
+        await self.conn.execute("DELETE FROM preference_events")
+        await self.conn.execute(
+            """UPDATE user_profile SET
+                top_categories_json = '{}',
+                top_keywords_json = '[]',
+                quality_threshold = 5.0,
+                topic_vector_json = '[]',
+                total_interactions = 0,
+                updated_at = datetime('now')
+            WHERE id = 1"""
+        )
+        await self.conn.commit()
+        return count
 
     # ── User Profile ───────────────────────────────────────────────────────
 
@@ -418,9 +469,9 @@ class Database:
         if not set_parts:
             return False
         sql = f"UPDATE subscription_configs SET {', '.join(set_parts)} WHERE id = :sub_id"
-        await self.conn.execute(sql, params)
+        cursor = await self.conn.execute(sql, params)
         await self.conn.commit()
-        return True
+        return cursor.rowcount > 0
 
     async def delete_subscription(self, sub_id: int) -> bool:
         cursor = await self.conn.execute(
@@ -507,4 +558,6 @@ def _unpack_subscription_row(d: dict) -> dict:
     """Deserialize JSON columns in a subscription_configs row dict."""
     d["keywords"] = json.loads(d.pop("keywords_json", "[]"))
     d["categories"] = json.loads(d.pop("categories_json", "[]"))
+    if "enabled" in d:
+        d["enabled"] = bool(d["enabled"])
     return d

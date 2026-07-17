@@ -9,6 +9,17 @@ import { EmptyState } from "../components/shared/EmptyState";
 import { useToast } from "../components/shared/Toast";
 import { PaperCard } from "../components/paper/PaperCard";
 
+function downloadBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
 export function PaperDetail() {
   const { arxivId } = useParams<{ arxivId: string }>();
   const navigate = useNavigate();
@@ -17,6 +28,10 @@ export function PaperDetail() {
   const [loading, setLoading] = useState(true);
   const [similarPapers, setSimilarPapers] = useState<PaperWithQuality[]>([]);
   const [similarLoading, setSimilarLoading] = useState(true);
+
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [arxivId]);
 
   useEffect(() => {
     if (!arxivId) return;
@@ -39,11 +54,8 @@ export function PaperDetail() {
     (async () => {
       setSimilarLoading(true);
       try {
-        const res = await fetch(`http://localhost:8000/api/papers/${paper.arxiv_id}/similar`);
-        if (res.ok) {
-          const data = await res.json();
-          setSimilarPapers(data.similar || []);
-        }
+        const data = await api.getSimilarPapers(paper.arxiv_id);
+        setSimilarPapers(data.similar || []);
       } catch {
         // paper detail works fine without similar papers
       } finally {
@@ -117,9 +129,17 @@ export function PaperDetail() {
             {paper.year && <span>{paper.year} · </span>}
             <span
               className="font-mono cursor-pointer hover:text-accent transition-colors"
-              onClick={() => {
-                navigator.clipboard.writeText(paper.arxiv_id);
-                showToast("已复制 arXiv ID", "success");
+              onClick={async () => {
+                if (!navigator.clipboard) {
+                  showToast("当前环境不支持复制", "error");
+                  return;
+                }
+                try {
+                  await navigator.clipboard.writeText(paper.arxiv_id);
+                  showToast("已复制 arXiv ID", "success");
+                } catch {
+                  showToast("复制失败", "error");
+                }
               }}
               title="点击复制 arXiv ID"
             >
@@ -156,21 +176,21 @@ export function PaperDetail() {
 
         <section className="mb-12 mt-8 pt-6 border-t border-border">
           <div className="flex flex-wrap gap-3">
-            {paper.pdf_url && (
+            {paper.pdf_url && paper.pdf_url.startsWith("https://") && (
               <a href={paper.pdf_url} target="_blank" rel="noopener noreferrer">
                 <Button variant="primary">📄 查看 PDF</Button>
               </a>
             )}
-            <Button variant="secondary" onClick={async () => { await api.recordPreference(paper.arxiv_id, "like"); showToast("已记录偏好", "success"); }}>
+            <Button variant="secondary" onClick={async () => { try { await api.recordPreference(paper.arxiv_id, "like"); showToast("已记录偏好", "success"); } catch (e) { showToast(e instanceof Error ? e.message : "记录失败", "error"); } }}>
               👍 有用
             </Button>
-            <Button variant="secondary" onClick={async () => { await api.recordPreference(paper.arxiv_id, "dislike", -0.5); showToast("已记录偏好", "success"); }}>
+            <Button variant="secondary" onClick={async () => { try { await api.recordPreference(paper.arxiv_id, "dislike", -0.5); showToast("已记录偏好", "success"); } catch (e) { showToast(e instanceof Error ? e.message : "记录失败", "error"); } }}>
               👎 不相关
             </Button>
-            <Button variant="secondary" onClick={async () => { await api.recordPreference(paper.arxiv_id, "bookmark"); showToast("已收藏", "success"); }}>
+            <Button variant="secondary" onClick={async () => { try { await api.recordPreference(paper.arxiv_id, "bookmark"); showToast("已收藏", "success"); } catch (e) { showToast(e instanceof Error ? e.message : "收藏失败", "error"); } }}>
               ☆ 收藏
             </Button>
-            <Button variant="ghost" onClick={() => api.exportPapers([paper.arxiv_id], "bibtex")}>
+            <Button variant="ghost" onClick={async () => { try { const blob = await api.exportPapers([paper.arxiv_id], "bibtex"); downloadBlob(blob, `${paper.arxiv_id}.bib`); } catch (e) { showToast(e instanceof Error ? e.message : "导出失败", "error"); } }}>
               💾 导出 BibTeX
             </Button>
           </div>
@@ -183,7 +203,7 @@ export function PaperDetail() {
           ) : similarPapers.length > 0 ? (
             <div className="space-y-0">
               {similarPapers.map((p) => (
-                <PaperCard key={p.arxiv_id} paper={p} onClick={() => navigate(`/paper/${p.arxiv_id}`)} showActions={false} />
+                <PaperCard key={p.arxiv_id} paper={p} onClick={() => navigate(`/paper/${encodeURIComponent(p.arxiv_id)}`)} showActions={false} />
               ))}
             </div>
           ) : (

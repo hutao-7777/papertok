@@ -14,18 +14,18 @@ def paper_to_dict(paper) -> dict:
         "arxiv_id": paper.arxiv_id,
         "uid": paper.uid,
         "title": paper.title,
-        "authors_json": json.dumps(paper.authors, ensure_ascii=False),
+        "authors": paper.authors,
         "abstract": paper.abstract,
         "year": paper.year,
         "primary_category": paper.primary_category,
-        "categories_json": json.dumps(paper.categories),
+        "categories": paper.categories,
         "doi": paper.doi,
         "pdf_url": paper.pdf_url,
         "published": paper.published,
         "updated": paper.updated,
         "comment": paper.comment,
         "journal_ref": paper.journal_ref,
-        "raw_json": json.dumps(paper.raw, ensure_ascii=False),
+        "raw": paper.raw,
     }
 
 
@@ -52,8 +52,11 @@ class SubscriptionTracker:
             if not keywords:
                 continue
 
-            # Build query from keywords
-            query = " OR ".join(f'ti:"{kw}" OR abs:"{kw}"' for kw in keywords)
+            # Build query from keywords (strip quotes and blanks)
+            clean_keywords = [kw.replace('"', "").strip() for kw in keywords if kw.replace('"', "").strip()]
+            if not clean_keywords:
+                continue
+            query = " OR ".join(f'ti:"{kw}" OR abs:"{kw}"' for kw in clean_keywords)
             try:
                 result = await self.provider.search(query, limit=50, lane="recent")
                 new_count = 0
@@ -83,4 +86,7 @@ class SubscriptionTracker:
             wait_seconds = (next_run - now).total_seconds()
 
             await asyncio.sleep(wait_seconds)
-            await self.check_all()
+            try:
+                await self.check_all()
+            except Exception:
+                pass

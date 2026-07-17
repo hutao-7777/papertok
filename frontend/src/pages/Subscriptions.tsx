@@ -5,13 +5,17 @@ import type { Subscription } from "../lib/types";
 import { Button } from "../components/shared/Button";
 import { EmptyState } from "../components/shared/EmptyState";
 import { Modal } from "../components/shared/Modal";
+import { ConfirmDialog } from "../components/shared/ConfirmDialog";
+import { useToast } from "../components/shared/Toast";
 
 export function Subscriptions() {
   const navigate = useNavigate();
+  const { showToast } = useToast();
   const [subs, setSubs] = useState<Subscription[]>([]);
   const [showNew, setShowNew] = useState(false);
   const [keywords, setKeywords] = useState("");
   const [loading, setLoading] = useState(true);
+  const [confirmId, setConfirmId] = useState<number | null>(null);
 
   const load = async () => {
     try {
@@ -37,19 +41,35 @@ export function Subscriptions() {
       setShowNew(false);
       setKeywords("");
       load();
-    } catch {
-      /* ignore */
+      showToast("订阅创建成功", "success");
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : "创建失败", "error");
     }
   };
 
-  const handleDelete = async (id: number) => {
+  const confirmDelete = async () => {
+    if (confirmId === null) return;
     try {
-      await fetch(`/api/subscriptions/${id}`, { method: "DELETE" });
+      await api.deleteSubscription(confirmId);
+      setConfirmId(null);
       load();
-    } catch {
-      /* ignore */
+      showToast("订阅已删除", "success");
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : "删除失败", "error");
     }
   };
+
+  const toggleEnabled = async (sub: Subscription) => {
+    try {
+      await api.updateSubscription(sub.id, { enabled: !sub.enabled });
+      load();
+      showToast(sub.enabled ? "订阅已暂停" : "订阅已恢复", "success");
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : "操作失败", "error");
+    }
+  };
+
+  const subToDelete = subs.find((s) => s.id === confirmId);
 
   return (
     <div className="min-h-screen bg-page relative">
@@ -94,13 +114,10 @@ export function Subscriptions() {
               {sub.last_run || "—"} · {sub.enabled ? "✓ 启用" : "已暂停"}
             </p>
             <div className="flex gap-2 mt-3">
-              <Button variant="secondary" size="sm">
-                编辑
+              <Button variant="ghost" size="sm" onClick={() => toggleEnabled(sub)}>
+                {sub.enabled ? "暂停" : "恢复"}
               </Button>
-              <Button variant="ghost" size="sm">
-                暂停
-              </Button>
-              <Button variant="ghost" size="sm" onClick={() => handleDelete(sub.id)}>
+              <Button variant="ghost" size="sm" onClick={() => setConfirmId(sub.id)}>
                 删除
               </Button>
             </div>
@@ -111,10 +128,11 @@ export function Subscriptions() {
       <Modal open={showNew} onClose={() => setShowNew(false)} title="新建订阅">
         <div className="space-y-4">
           <div>
-            <label className="block text-[13px] text-secondary mb-1">
+            <label htmlFor="sub-keywords" className="block text-[13px] text-secondary mb-1">
               关键词 (逗号分隔)
             </label>
             <input
+              id="sub-keywords"
               value={keywords}
               onChange={(e) => setKeywords(e.target.value)}
               placeholder="diffusion model, image generation"
@@ -131,6 +149,15 @@ export function Subscriptions() {
           </div>
         </div>
       </Modal>
+
+      <ConfirmDialog
+        open={confirmId !== null}
+        onClose={() => setConfirmId(null)}
+        onConfirm={confirmDelete}
+        title="删除订阅"
+        message={`确定要删除「${subToDelete?.keywords?.join(", ") || ""}」订阅吗？此操作不可撤销。`}
+        confirmLabel="删除"
+      />
     </div>
   );
 }

@@ -27,6 +27,7 @@ export default {
         display: ['"Noto Serif SC"', '"Source Han Serif SC"', "serif"],
         body: ['"Noto Sans SC"', '"Source Han Sans SC"', "sans-serif"],
         mono: ['"JetBrains Mono"', "monospace"],
+        calligraphy: ['"Ma Shan Zheng"', "cursive"],
       },
     },
   },

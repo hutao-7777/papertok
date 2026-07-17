@@ -1,6 +1,6 @@
 """API route aggregation."""
 
-from . import search, papers, recommend, subscriptions, settings, export, stats
+from . import search, papers, recommend, subscriptions, settings, export, stats, chat
 
 __all__ = [
     "search",
@@ -10,4 +10,5 @@ __all__ = [
     "settings",
     "export",
     "stats",
+    "chat",
 ]

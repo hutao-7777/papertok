@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import math
+import re
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Callable
 
 from ..config import AgentConfig
 from ..db.sqlite import Database
@@ -33,6 +35,9 @@ class SearchAgent:
     4. Multi-lane retrieval — fetch from relevance + recent lanes in parallel.
     5. Dedup + RRF fusion — merge lanes, rank, and select top-N candidates.
     6. AI quality scoring — LLM scores each candidate for novelty/rigor/impact.
+
+    The ``on_event`` callback is scoped to a single ``search()`` call, so
+    concurrent streaming requests do not share event handlers.
     """
 
     def __init__(
@@ -46,18 +51,15 @@ class SearchAgent:
         self.llm = llm
         self.provider = provider
         self.db = db
-        self._event_handlers: list = []
 
     # ------------------------------------------------------------------
     # SSE event helpers
     # ------------------------------------------------------------------
 
-    def on_event(self, handler):
-        """Register an SSE event handler callback.  *handler* receives a dict."""
-        self._event_handlers.append(handler)
-
     async def _emit(self, event: dict):
-        for handler in self._event_handlers:
+        """Emit an SSE event to the per-request callback, if any."""
+        handler = getattr(self, "_on_event", None)
+        if handler:
             try:
                 handler(event)
             except Exception:
@@ -67,8 +69,14 @@ class SearchAgent:
     # Public API
     # ------------------------------------------------------------------
 
-    async def search(self, question: str) -> dict:
+    async def search(self, question: str, on_event: Callable | None = None) -> dict:
         """Execute the full 6-step search pipeline.
+
+        Parameters
+        ----------
+        on_event : callable | None
+            Optional callback that receives progress/log SSE events for this
+            single search invocation.
 
         Returns
         -------
@@ -76,60 +84,66 @@ class SearchAgent:
             Keys: ``question``, ``source``, ``final_query``, ``total``,
             ``iterations``, ``history`` (list[dict]), ``ranked`` (list[dict]).
         """
-        await self._emit({"type": "stage", "stage": "intent", "status": "processing"})
+        self._on_event = on_event
 
-        # Step 1: Intent analysis
-        await self._emit({"type": "log", "message": "正在分析研究问题..."})
-        intent = await self._analyze_intent(question)
-        await self._emit({"type": "stage", "stage": "intent", "status": "complete", "intent": intent})
+        # Step 1-2: No LLM intent analysis or query generation.
+        # Use the user's question directly as the arXiv search query.
+        # arXiv's API supports free-text search (all: prefix) naturally.
+        query = question
 
-        # Step 2: Generate initial query
-        await self._emit({"type": "stage", "stage": "query", "status": "processing"})
-        query = await self._generate_query(question, intent)
-        await self._emit({"type": "stage", "stage": "query", "status": "complete", "query": query})
-
-        # Step 3: Iterative refinement
-        total, query, history = await self._iterative_search(question, intent, query)
+        # Step 3: Search arXiv and reflect results
+        total, query, history = await self._iterative_search(question, query)
 
         # Step 4: Multi-lane retrieval
         await self._emit({"type": "log", "message": "正在多路检索..."})
         lane_docs = await self._multi_lane_retrieve(query)
 
         # Step 5: Dedup + RRF fusion -> top N
-        candidates = fuse_candidates_rrf(question, lane_docs, pool_max=3000)
-        top_n = min(len(candidates), self.config.quality_top_n)
-        candidates = [c[0] for c in candidates[:top_n]]
-        await self._emit({"type": "log", "message": f"检索完成，共 {len(candidates)} 篇论文进入含金量分析"})
+        fused = await asyncio.to_thread(fuse_candidates_rrf, question, lane_docs, 3000)
+        top_n = min(len(fused), self.config.quality_top_n)
+        candidates = [(c[0], c[1]) for c in fused[:top_n]]
+        await self._emit({"type": "log", "message": f"检索完成，共 {len(candidates)} 篇论文"})
 
         # Step 6: AI quality scoring
         quality_scores: dict[str, dict[str, Any]] = {}
         if self.config.quality_scoring_enabled:
-            total_batches = math.ceil(len(candidates) / self.config.quality_batch_size)
-            await self._emit({
-                "type": "stage", "stage": "ranking", "status": "processing",
-                "current": 0, "total": total_batches,
-            })
-            await self._emit({"type": "log", "message": "AI 正在分析论文含金量..."})
-
             quality_scores = await quality_scoring(
                 llm_client=self.llm,
                 question=question,
-                candidates=candidates,
+                candidates=[c[0] for c in candidates],
                 batch_size=self.config.quality_batch_size,
                 concurrency=self.config.quality_concurrency,
                 timeout_seconds=self.config.quality_timeout_seconds,
-                enabled=True,
+                enabled=False,
             )
 
         # Merge quality scores into results
         ranked = []
-        for i, paper in enumerate(candidates):
+        for i, (paper, fusion_score) in enumerate(candidates):
             entry = self._paper_to_dict(paper)
             entry["rank"] = i + 1
+            entry["fusion_score"] = fusion_score
             if quality_scores and paper.arxiv_id in quality_scores:
                 qs = quality_scores[paper.arxiv_id]
-                entry.update(qs)
+                entry.update({
+                    "quality_score": qs.get("quality_score"),
+                    "quality_reasoning": qs.get("reasoning", ""),
+                    "quality_novelty": qs.get("novelty"),
+                    "quality_rigor": qs.get("rigor"),
+                    "quality_impact": qs.get("impact"),
+                    "quality_timestamp": qs.get("quality_timestamp"),
+                })
             ranked.append(entry)
+
+        # Sort by RRF fusion score (descending). Quality scoring is on-demand,
+        # not performed during default search.
+        ranked.sort(
+            key=lambda x: (x.get("fusion_score") or 0),
+            reverse=True,
+        )
+        # Re-assign rank based on new order
+        for i, entry in enumerate(ranked):
+            entry["rank"] = i + 1
 
         # Cache papers in DB
         for r in ranked:
@@ -138,23 +152,125 @@ class SearchAgent:
             except Exception:
                 pass
 
-        await self._emit({
-            "type": "result",
-            "ranked_count": len(ranked),
-            "total": total,
-            "iterations": len(history),
-            "query": query,
-        })
+        # Save search history to DB so frontend can retrieve it
+        ranked_ids = [r.get("arxiv_id", "") for r in ranked]
+        try:
+            await self.db.save_search(question, "arxiv", query, len(ranked), len(history), ranked_ids)
+        except Exception:
+            pass
 
         return {
             "question": question,
             "source": "arxiv",
             "final_query": query,
-            "total": total,
+            "total": len(ranked),
             "iterations": len(history),
             "history": history,
             "ranked": ranked,
         }
+
+    async def search_ai(self, question: str, on_event: Callable | None = None) -> dict:
+        """AI-powered search — LLM generates optimized arXiv query.
+
+        Adds AI intent analysis and query generation before the standard
+        search pipeline.  Falls back to the raw question if the LLM fails.
+
+        Parameters
+        ----------
+        on_event : callable | None
+            Optional callback that receives progress/log SSE events for this
+            single search invocation.
+
+        Returns
+        -------
+        dict
+            Same shape as ``search()``.
+        """
+        self._on_event = on_event
+
+        # Step 1: AI intent analysis
+        await self._emit({"type": "stage", "stage": "intent", "status": "processing"})
+        await self._emit({"type": "log", "message": "AI 正在分析你的问题..."})
+        try:
+            intent = await self._analyze_intent(question)
+        except Exception:
+            intent = question
+            await self._emit({"type": "log", "message": "AI 分析失败，使用原始搜索词"})
+        await self._emit({"type": "stage", "stage": "intent", "status": "complete"})
+
+        # Step 2: AI query generation
+        await self._emit({"type": "stage", "stage": "query", "status": "processing"})
+        await self._emit({"type": "log", "message": "AI 正在生成搜索策略..."})
+        try:
+            query = await self._generate_query(question, intent)
+        except Exception:
+            query = question
+            await self._emit({"type": "log", "message": "AI 生成失败，使用原始搜索词"})
+        await self._emit({"type": "stage", "stage": "query", "status": "complete", "query": query})
+
+        # Step 3: Iterative search (same as regular search)
+        total, query, history = await self._iterative_search(question, query)
+
+        # Step 4: Multi-lane retrieval
+        await self._emit({"type": "log", "message": "正在多路检索..."})
+        lane_docs = await self._multi_lane_retrieve(query)
+
+        # Step 5: Dedup + RRF fusion -> top N
+        fused = await asyncio.to_thread(fuse_candidates_rrf, question, lane_docs, 3000)
+        top_n = min(len(fused), self.config.quality_top_n)
+        candidates = [(c[0], c[1]) for c in fused[:top_n]]
+        await self._emit({"type": "log", "message": f"检索完成，共 {len(candidates)} 篇论文"})
+
+        # Build ranked results (no quality scoring in AI search)
+        ranked = []
+        for i, (paper, fusion_score) in enumerate(candidates):
+            entry = self._paper_to_dict(paper)
+            entry["rank"] = i + 1
+            entry["fusion_score"] = fusion_score
+            ranked.append(entry)
+
+        ranked.sort(key=lambda x: (x.get("fusion_score") or 0), reverse=True)
+        for i, entry in enumerate(ranked):
+            entry["rank"] = i + 1
+
+        # Cache papers in DB
+        for r in ranked:
+            try:
+                await self.db.cache_paper(r)
+            except Exception:
+                pass
+
+        # Save search history to DB
+        ranked_ids = [r.get("arxiv_id", "") for r in ranked]
+        try:
+            await self.db.save_search(question, "arxiv", query, len(ranked), len(history), ranked_ids)
+        except Exception:
+            pass
+
+        return {
+            "question": question,
+            "source": "arxiv",
+            "final_query": query,
+            "total": len(ranked),
+            "iterations": len(history),
+            "history": history,
+            "ranked": ranked,
+        }
+
+    # ------------------------------------------------------------------
+    # JSON extraction helper
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _extract_json(text: str) -> dict | None:
+        """Extract the first JSON object from *text* (handles markdown fences)."""
+        match = re.search(r"\{.*\}", text, re.DOTALL)
+        if not match:
+            return None
+        try:
+            return json.loads(match.group(0))
+        except json.JSONDecodeError:
+            return None
 
     # ------------------------------------------------------------------
     # Step 1: Intent analysis
@@ -167,16 +283,10 @@ class SearchAgent:
             {"role": "user", "content": question},
         ]
         raw = await self.llm.chat(messages, temperature=0.2)
-        try:
-            json_text = raw.strip()
-            if json_text.startswith("```"):
-                json_text = json_text.split("\n", 1)[1]
-                if json_text.endswith("```"):
-                    json_text = json_text[:-3]
-            parsed = json.loads(json_text)
+        parsed = self._extract_json(raw)
+        if parsed and isinstance(parsed, dict):
             return parsed.get("intent", question)
-        except json.JSONDecodeError:
-            return question
+        return question
 
     # ------------------------------------------------------------------
     # Step 2: Query generation
@@ -189,52 +299,27 @@ class SearchAgent:
             {"role": "user", "content": f"研究问题: {question}\n意图分析: {intent}"},
         ]
         raw = await self.llm.chat(messages, temperature=0.3)
-        try:
-            json_text = raw.strip()
-            if json_text.startswith("```"):
-                json_text = json_text.split("\n", 1)[1].rstrip("```").strip()
-            parsed = json.loads(json_text)
+        parsed = self._extract_json(raw)
+        if parsed and isinstance(parsed, dict):
             return parsed.get("query", question)
-        except json.JSONDecodeError:
-            return question
+        return question
 
     # ------------------------------------------------------------------
     # Step 3: Iterative search (broaden / narrow)
     # ------------------------------------------------------------------
 
     async def _iterative_search(
-        self, question: str, intent: str, initial_query: str
+        self, question: str, initial_query: str
     ) -> tuple[int, str, list[dict]]:
-        """Iteratively broaden or narrow until the result count is in range.
-
-        Returns ``(total, final_query, history)``.
-        """
         query = initial_query
         history: list[dict] = []
         total = 0
 
-        for i in range(self.config.max_iterations):
-            await self._emit({"type": "log", "message": f"搜索中... (第{i + 1}次尝试)"})
-
-            result = await self.provider.search(query)
-            total = result.metadata.total
-            history.append({"iteration": i + 1, "query": query, "total": total})
-
-            if self.config.target_min <= total <= self.config.target_max:
-                await self._emit({"type": "log", "message": f"搜索完成，共 {total} 篇"})
-                break
-            elif total == 0:
-                await self._emit({"type": "log", "message": "无结果，尝试放宽查询..."})
-                query = await self._broaden_query(question, query, "0 results", intent)
-            elif total < self.config.target_min and i < self.config.max_iterations - 1:
-                await self._emit({"type": "log", "message": f"结果偏少 ({total})，尝试放宽查询..."})
-                query = await self._broaden_query(question, query, f"only {total} results", intent)
-            elif total > self.config.target_max and i < self.config.max_iterations - 1:
-                await self._emit({"type": "log", "message": f"结果偏多 ({total})，尝试缩小查询..."})
-                query = await self._narrow_query(question, query, f"too many results ({total})", intent)
-            else:
-                await self._emit({"type": "log", "message": f"搜索完成，共 {total} 篇"})
-                break
+        await self._emit({"type": "log", "message": "正在搜索 arXiv..."})
+        result = await self.provider.search(query)
+        total = result.metadata.total
+        history.append({"iteration": 1, "query": query, "total": total})
+        await self._emit({"type": "log", "message": f"搜索完成，共 {total} 篇"})
 
         return total, query, history
 
@@ -247,13 +332,10 @@ class SearchAgent:
             {"role": "user", "content": f"问题: {question}\n意图: {intent}\n当前查询: {current}\n状态: {feedback}"},
         ]
         raw = await self.llm.chat(messages, temperature=0.3)
-        try:
-            json_text = raw.strip()
-            if json_text.startswith("```"):
-                json_text = json_text.split("\n", 1)[1].rstrip("```").strip()
-            return json.loads(json_text).get("query", current)
-        except json.JSONDecodeError:
-            return current
+        parsed = self._extract_json(raw)
+        if parsed and isinstance(parsed, dict):
+            return parsed.get("query", current)
+        return current
 
     async def _narrow_query(
         self, question: str, current: str, feedback: str, intent: str
@@ -264,13 +346,10 @@ class SearchAgent:
             {"role": "user", "content": f"问题: {question}\n意图: {intent}\n当前查询: {current}\n状态: {feedback}"},
         ]
         raw = await self.llm.chat(messages, temperature=0.3)
-        try:
-            json_text = raw.strip()
-            if json_text.startswith("```"):
-                json_text = json_text.split("\n", 1)[1].rstrip("```").strip()
-            return json.loads(json_text).get("query", current)
-        except json.JSONDecodeError:
-            return current
+        parsed = self._extract_json(raw)
+        if parsed and isinstance(parsed, dict):
+            return parsed.get("query", current)
+        return current
 
     # ------------------------------------------------------------------
     # Step 4: Multi-lane retrieval

@@ -15,7 +15,7 @@ from .agent.searcher import SearchAgent
 from .recommender.engine import RecommendationEngine
 from .db.sqlite import Database
 from .subscription.tracker import SubscriptionTracker
-from .routes import search, papers, recommend, subscriptions, settings, export, stats
+from .routes import search, papers, recommend, subscriptions, settings, export, stats, chat
 
 
 @asynccontextmanager
@@ -55,10 +55,10 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=["http://localhost:3000", "http://localhost:5173"],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT", "DELETE"],
+    allow_headers=["Content-Type"],
 )
 
 
@@ -79,6 +79,7 @@ app.include_router(subscriptions.router, prefix="/api")
 app.include_router(settings.router, prefix="/api")
 app.include_router(export.router, prefix="/api")
 app.include_router(stats.router, prefix="/api")
+app.include_router(chat.router, prefix="/api")
 
 
 @app.get("/api/health")

@@ -20,6 +20,10 @@ data/
 .DS_Store
 Thumbs.db
 
+# Test artifacts
+.playwright-mcp/
+test_screenshots/
+
 # IDE
 .vscode/
 .idea/

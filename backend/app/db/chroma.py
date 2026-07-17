@@ -40,11 +40,10 @@ class VectorStore:
                             metadata: dict | None = None) -> None:
         """Add a paper embedding. Uses arxiv_id as the document id (upsert)."""
         collection = self.get_or_create_paper_collection()
-        collection.upsert(
-            ids=[arxiv_id],
-            embeddings=[embedding],
-            metadatas=[metadata or {}],
-        )
+        kwargs = {"ids": [arxiv_id], "embeddings": [embedding]}
+        if metadata:
+            kwargs["metadatas"] = [metadata]
+        collection.upsert(**kwargs)
 
     def search_similar_papers(self, query_embedding: list[float], n_results: int = 20,
                               where: dict | None = None) -> list[dict]:

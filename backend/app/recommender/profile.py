@@ -54,8 +54,9 @@ class ProfileBuilder:
         quality_sum = 0.0
         quality_count = 0
 
+        papers = await self.db.get_cached_papers(liked_ids)
         for arxiv_id in liked_ids:
-            paper = await self.db.get_cached_paper(arxiv_id)
+            paper = papers.get(arxiv_id)
             if not paper:
                 continue
 

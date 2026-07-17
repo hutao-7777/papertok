@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
 import hashlib
 import json
 import math
@@ -10,32 +11,7 @@ import re
 from collections import Counter
 from typing import Any
 
-# ---------------------------------------------------------------------------
-# PaperRecord is defined in sources/normalizer.py — lightweight fallback for
-# tests / standalone usage when the real module isn't installed.
-# ---------------------------------------------------------------------------
-try:
-    from ..sources.normalizer import PaperRecord
-except ImportError:  # pragma: no cover — tests define their own
-    from dataclasses import dataclass, field
-
-    @dataclass
-    class PaperRecord:
-        uid: str = ""
-        arxiv_id: str = ""
-        title: str = ""
-        authors: list[dict] = field(default_factory=list)
-        abstract: str = ""
-        year: int | None = None
-        primary_category: str = ""
-        categories: list[str] = field(default_factory=list)
-        doi: str = ""
-        pdf_url: str = ""
-        published: str = ""
-        updated: str = ""
-        comment: str = ""
-        journal_ref: str = ""
-        raw: dict = field(default_factory=dict)
+from ..sources.normalizer import PaperRecord
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -321,40 +297,42 @@ def fuse_candidates_rrf(
 # AI Quality Scoring
 # ═══════════════════════════════════════════════════════════════════════
 
-QUALITY_SCORING_SYSTEM_PROMPT = """你是一个学术论文评审专家。请对以下论文进行含金量分析。
-
-评分标准：
-- 9-10分：直接解决核心问题，方法创新性强，实验证据充分
-- 7-8分：与问题强相关，覆盖主要方面，有一定创新点
-- 5-6分：与问题相关但不够深入，无明显创新
-- 3-4分：仅表面关联
-- 1-2分：基本无关
-
-请从三个维度评分：
-- novelty (创新性): 方法/思路是否新颖
-- rigor (严谨度): 实验设计、数据分析是否扎实
-- impact (影响力): 对领域的潜在推动力
-
-对每篇论文，返回JSON格式: {"arxiv_id": "...", "quality_score": N, "reasoning": "一句话中文评价", "novelty": N, "rigor": N, "impact": N}
-
-只返回JSON数组，不要有其他文字。"""
+from ..agent.prompts import QUALITY_SCORING_SYSTEM_PROMPT
 
 
-def _format_paper_for_prompt(paper: PaperRecord) -> str:
-    """Format a PaperRecord as a compact string for the LLM prompt."""
+def _format_paper_for_prompt(paper) -> str:
+    """Format a PaperRecord or dict as a compact string for the LLM prompt."""
+    if isinstance(paper, dict):
+        # Handle dict from DB cache
+        authors_raw = paper.get("authors", [])
+        title = paper.get("title", "")
+        abstract = paper.get("abstract", "")
+        year = paper.get("year")
+        primary_category = paper.get("primary_category", "")
+        arxiv_id = paper.get("arxiv_id", "")
+    else:
+        authors_raw = paper.authors
+        title = paper.title
+        abstract = paper.abstract
+        year = paper.year
+        primary_category = paper.primary_category
+        arxiv_id = paper.arxiv_id
+
+    # Normalize authors: handle both string and dict forms
+    author_list = authors_raw if isinstance(authors_raw, list) else []
     authors = ", ".join(
         a.get("name", a) if isinstance(a, dict) else str(a)
-        for a in paper.authors[:5]
+        for a in author_list[:5]
     )
-    if len(paper.authors) > 5:
+    if len(author_list) > 5:
         authors += " et al."
     lines = [
-        f"arxiv_id: {paper.arxiv_id}",
-        f"标题: {paper.title}",
+        f"arxiv_id: {arxiv_id}",
+        f"标题: {title}",
         f"作者: {authors}",
-        f"年份: {paper.year or 'N/A'}",
-        f"分类: {paper.primary_category}",
-        f"摘要: {paper.abstract[:500]}",
+        f"年份: {year or 'N/A'}",
+        f"分类: {primary_category}",
+        f"摘要: {(abstract or '')[:200]}",
     ]
     return "\n".join(lines)
 
@@ -463,14 +441,22 @@ async def quality_scoring(
     # Index by arxiv_id
     out: dict[str, dict[str, Any]] = {}
     for entry in all_scores:
+        if not isinstance(entry, dict):
+            continue
         aid = entry.get("arxiv_id", "")
-        if aid:
-            out[aid] = {
-                "quality_score": entry.get("quality_score"),
-                "reasoning": entry.get("reasoning", ""),
-                "novelty": entry.get("novelty"),
-                "rigor": entry.get("rigor"),
-                "impact": entry.get("impact"),
-            }
+        if not aid:
+            continue
+        try:
+            score = float(entry.get("quality_score"))
+        except (TypeError, ValueError):
+            continue
+        out[aid] = {
+            "quality_score": score,
+            "reasoning": entry.get("reasoning", ""),
+            "novelty": float(entry.get("novelty")) if entry.get("novelty") is not None else None,
+            "rigor": float(entry.get("rigor")) if entry.get("rigor") is not None else None,
+            "impact": float(entry.get("impact")) if entry.get("impact") is not None else None,
+            "quality_timestamp": datetime.now(timezone.utc).isoformat(),
+        }
 
     return out

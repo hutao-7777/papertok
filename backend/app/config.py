@@ -5,8 +5,14 @@ Priority: environment variables > SQLite settings table > built-in defaults.
 
 import os
 import sqlite3
-from dataclasses import dataclass, fields
+from dataclasses import MISSING, dataclass, fields
 from typing import Any, Optional
+
+from dotenv import load_dotenv
+
+# Load .env (if present) into the process environment before anything reads
+# os.environ.  Existing environment variables always take precedence.
+load_dotenv()
 
 
 # ---------------------------------------------------------------------------
@@ -46,7 +52,7 @@ class AgentConfig:
 
     # ── LLM ──────────────────────────────────────────────────────────────
     llm_provider: str = "deepseek"
-    llm_model: str = "deepseek-chat"
+    llm_model: str = "deepseek-v4-flash"
     llm_api_key: str = ""
     llm_base_url: str = "https://api.deepseek.com/v1"
     llm_timeout_seconds: int = 180
@@ -55,15 +61,15 @@ class AgentConfig:
     # ── Search ───────────────────────────────────────────────────────────
     target_min: int = 20
     target_max: int = 200
-    max_iterations: int = 5
+    max_iterations: int = 1
     retrieval_lane_limit: int = 100
 
     # ── Quality Scoring ──────────────────────────────────────────────────
     quality_scoring_enabled: bool = True
     quality_top_n: int = 50
-    quality_batch_size: int = 5
-    quality_concurrency: int = 5
-    quality_timeout_seconds: int = 60
+    quality_batch_size: int = 25
+    quality_concurrency: int = 3
+    quality_timeout_seconds: int = 180
 
     # ── Recommendation ───────────────────────────────────────────────────
     recommend_cold_start_count: int = 10
@@ -121,25 +127,24 @@ class AgentConfig:
         AgentConfig
             A fully resolved configuration instance.
         """
-        # 1. Start with defaults
+        # 1. Start with defaults (skip fields without a default)
         kwargs: dict[str, Any] = {
             f.name: f.default
             for f in fields(cls)
-            if f.default is not f.default_factory  # avoid dataclasses.MISSING
+            if f.default is not MISSING
         }
 
         # 2. Overlay SQLite settings table (if accessible)
         sqlite_path = db_path or kwargs.get("db_path", "./data/paperagent.db")
         try:
-            conn = sqlite3.connect(sqlite_path)
-            conn.row_factory = sqlite3.Row
-            rows = conn.execute("SELECT key, value FROM settings").fetchall()
-            conn.close()
+            with sqlite3.connect(sqlite_path) as conn:
+                conn.row_factory = sqlite3.Row
+                rows = conn.execute("SELECT key, value FROM settings").fetchall()
             for row in rows:
                 key = row["key"]
                 if key in kwargs:
                     kwargs[key] = cls._convert_value(key, row["value"])
-        except Exception:
+        except sqlite3.Error:
             # SQLite file may not exist yet or schema may be missing;
             # this is fine — just continue with env vars and defaults.
             pass

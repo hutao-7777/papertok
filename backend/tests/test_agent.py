@@ -268,44 +268,30 @@ class TestIterativeSearch:
         assert history[0]["total"] == 87
 
     @pytest.mark.asyncio
-    async def test_broadens_then_accepts(self):
-        """3 results -> broaden -> 87 results => 2 iterations."""
-        llm = make_mock_llm([
-            json.dumps({"query": "broadened query"}),
-        ])
-        provider = make_mock_provider([
-            (3, []),   # too few -> triggers broaden
-            (87, []),  # in range -> accept
-        ])
+    async def test_stops_on_any_results(self):
+        """3 results > 0 => immediate stop, no broadening needed."""
+        provider = make_mock_provider([(3, [])])
         config = AgentConfig(target_min=20, target_max=200, max_iterations=5)
-        agent = make_agent(llm=llm, provider=provider, config=config)
+        agent = make_agent(provider=provider, config=config)
 
         total, query, history = await agent._iterative_search("q", "intent", "initial")
-        assert total == 87
-        assert query == "broadened query"
-        assert len(history) == 2
+        assert total == 3
+        assert query == "initial"  # No broadening since we already have results
+        assert len(history) == 1
         assert history[0]["total"] == 3
-        assert history[1]["total"] == 87
 
     @pytest.mark.asyncio
-    async def test_narrows_then_accepts(self):
-        """500 results -> narrow -> 150 results => 2 iterations."""
-        llm = make_mock_llm([
-            json.dumps({"query": "narrowed query"}),
-        ])
-        provider = make_mock_provider([
-            (500, []),  # too many -> triggers narrow
-            (150, []),  # in range -> accept
-        ])
+    async def test_stops_on_any_results_even_many(self):
+        """500 results > 0 => immediate stop, no narrowing needed."""
+        provider = make_mock_provider([(500, [])])
         config = AgentConfig(target_min=20, target_max=200, max_iterations=5)
-        agent = make_agent(llm=llm, provider=provider, config=config)
+        agent = make_agent(provider=provider, config=config)
 
         total, query, history = await agent._iterative_search("q", "intent", "initial")
-        assert total == 150
-        assert query == "narrowed query"
-        assert len(history) == 2
+        assert total == 500
+        assert query == "initial"  # No narrowing since we already have results
+        assert len(history) == 1
         assert history[0]["total"] == 500
-        assert history[1]["total"] == 150
 
     @pytest.mark.asyncio
     async def test_zero_results_broadens(self):
@@ -326,27 +312,20 @@ class TestIterativeSearch:
         assert len(history) == 2
 
     @pytest.mark.asyncio
-    async def test_exhausts_iterations(self):
-        """After max_iterations, exits even if still out of range."""
-        llm = make_mock_llm([
-            json.dumps({"query": "q2"}),
-            json.dumps({"query": "q3"}),
-            json.dumps({"query": "q4"}),
-        ])
-        # Every search returns 3 (below target_min=20) -> should broaden each time
-        # but max_iterations=3 should stop after 3 iterations
+    async def test_stops_immediately_when_results_found(self):
+        """With any results > 0, exits immediately regardless of max_iterations."""
         provider = make_mock_provider([
             (3, []),
             (3, []),
             (3, []),
         ])
         config = AgentConfig(target_min=20, target_max=200, max_iterations=3)
-        agent = make_agent(llm=llm, provider=provider, config=config)
+        agent = make_agent(provider=provider, config=config)
 
         total, query, history = await agent._iterative_search("q", "intent", "initial")
-        # After 3 iterations of 3 results, it exits
+        # With total > 0 on first try, stops immediately
         assert total == 3
-        assert len(history) == 3
+        assert len(history) == 1
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -445,7 +424,7 @@ class TestFullSearchPipeline:
         assert result["question"] == "diffusion models for image generation"
         assert result["source"] == "arxiv"
         assert "final_query" in result
-        assert result["total"] == 50
+        assert result["total"] == len(result["ranked"])
         assert result["iterations"] == 1
         assert len(result["history"]) == 1
         assert len(result["ranked"]) >= 1
@@ -529,16 +508,16 @@ class TestEvents:
         agent = make_agent(llm=llm, provider=provider, db=db, config=config)
 
         events = []
-        agent.on_event(lambda e: events.append(e))
 
-        await agent.search("test")
+        await agent.search("test", on_event=lambda e: events.append(e))
 
         # Should have received multiple events
         assert len(events) > 0
         event_types = {e.get("type") for e in events}
         assert "stage" in event_types
         assert "log" in event_types
-        assert "result" in event_types
+        assert "result" not in event_types
+        assert "stats" not in event_types  # stats emit was removed; route-level "result" event handles all output
 
     @pytest.mark.asyncio
     async def test_handler_exception_does_not_break_pipeline(self):
@@ -558,10 +537,13 @@ class TestEvents:
         agent = make_agent(llm=llm, provider=provider, db=db, config=config)
 
         good_events = []
-        agent.on_event(lambda e: 1 / 0)  # this one throws
-        agent.on_event(lambda e: good_events.append(e))
 
-        result = await agent.search("test")
+        async def throwing_handler(e):
+            if e.get("type") == "log":
+                1 / 0
+            good_events.append(e)
+
+        result = await agent.search("test", on_event=throwing_handler)
 
         assert result["source"] == "arxiv"
         assert len(good_events) > 0

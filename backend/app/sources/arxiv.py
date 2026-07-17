@@ -30,7 +30,7 @@ class ArxivProvider:
     requests.  ``_throttle()`` enforces this via an async lock + sleep.
     """
 
-    BASE_URL = "http://export.arxiv.org/api/query"
+    BASE_URL = "https://export.arxiv.org/api/query"
     ATOM_NS = {
         "atom": "http://www.w3.org/2005/Atom",
         "arxiv": "http://arxiv.org/schemas/atom",
@@ -84,7 +84,7 @@ class ArxivProvider:
             "sortBy": sort_by,
         }
 
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
             resp = await client.get(self.BASE_URL, params=params)
             resp.raise_for_status()
 

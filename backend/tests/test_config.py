@@ -47,16 +47,16 @@ class TestDefaults:
         cfg = AgentConfig()
         assert cfg.target_min == 20
         assert cfg.target_max == 200
-        assert cfg.max_iterations == 5
+        assert cfg.max_iterations == 1
         assert cfg.retrieval_lane_limit == 100
 
     def test_quality_scoring_defaults(self):
         cfg = AgentConfig()
         assert cfg.quality_scoring_enabled is True
         assert cfg.quality_top_n == 50
-        assert cfg.quality_batch_size == 5
-        assert cfg.quality_concurrency == 5
-        assert cfg.quality_timeout_seconds == 60
+        assert cfg.quality_batch_size == 25
+        assert cfg.quality_concurrency == 3
+        assert cfg.quality_timeout_seconds == 180
 
     def test_recommend_defaults(self):
         cfg = AgentConfig()
@@ -185,7 +185,10 @@ class TestSQLiteSettings:
             assert cfg.llm_api_key == ""
             assert cfg.llm_provider == "deepseek"
         finally:
-            os.unlink(db_path)
+            try:
+                os.unlink(db_path)
+            except (PermissionError, OSError):
+                pass  # Windows may keep a lock briefly; temp file is harmless
 
     def test_env_vars_override_settings_table(self):
         with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as tf:
@@ -205,7 +208,10 @@ class TestSQLiteSettings:
             assert cfg.target_min == 99
             monkeypatch.undo()
         finally:
-            os.unlink(db_path)
+            try:
+                os.unlink(db_path)
+            except (PermissionError, OSError):
+                pass  # Windows may keep a lock briefly; temp file is harmless
 
 
 # ---------------------------------------------------------------------------
@@ -224,7 +230,7 @@ class TestEdgeCases:
     def test_empty_env_var_is_ignored(self, monkeypatch):
         """An empty string env var should be treated as not set."""
         monkeypatch.setenv("LLM_MODEL", "")
-        cfg = AgentConfig.load()
+        cfg = AgentConfig.load(db_path="/nonexistent/path.db")
         assert cfg.llm_model == "deepseek-chat"
 
     def test_custom_values_in_constructor(self):

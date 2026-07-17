@@ -1,10 +1,13 @@
 """Recommendation engine with hybrid strategy."""
 
 import json
+import logging
 from datetime import datetime, timezone
 
 from ..config import AgentConfig
-from ..db.sqlite import Database
+from ..db.sqlite import Database, _unpack_paper_row
+
+logger = logging.getLogger(__name__)
 
 
 class RecommendationEngine:
@@ -13,12 +16,17 @@ class RecommendationEngine:
         self.db = db
         self.vector_store = vector_store  # optional ChromaDB
 
-    async def recommend(self, limit: int = 20) -> list[dict]:
+    async def recommend(self, limit: int = 20, save_log: bool = True) -> list[dict]:
         """
         Generate personalized recommendations.
 
         1. If < 10 interactions: cold start (popular + recent papers)
         2. Else: 60% content + 30% collaborative + 10% explore
+
+        Parameters
+        ----------
+        save_log : bool
+            If True, persist recommendations to ``recommendation_log``.
         """
         profile = await self.db.get_profile()
         total_interactions = profile.get("total_interactions", 0)
@@ -36,17 +44,29 @@ class RecommendationEngine:
 
             recs = self._interleave(content_recs, collab_recs, explore_recs)
 
-        # Cache recommendations
+        # Deduplicate by arxiv_id while preserving order.
+        seen: set[str] = set()
+        deduped: list[dict] = []
         for rec in recs:
-            await self.db.save_recommendations(
-                [
-                    {
-                        "arxiv_id": rec["paper"].get("arxiv_id", ""),
-                        "strategy": rec["strategy"],
-                        "score": rec.get("score", 0.0),
-                    }
-                ]
-            )
+            aid = rec["paper"].get("arxiv_id", "")
+            if aid and aid in seen:
+                continue
+            if aid:
+                seen.add(aid)
+            deduped.append(rec)
+        recs = deduped
+
+        # Cache recommendations in one batch write.
+        if save_log and recs:
+            batch = [
+                {
+                    "arxiv_id": rec["paper"].get("arxiv_id", ""),
+                    "strategy": rec["strategy"],
+                    "score": rec.get("score", 0.0),
+                }
+                for rec in recs
+            ]
+            await self.db.save_recommendations(batch)
 
         return recs
 
@@ -65,7 +85,7 @@ class RecommendationEngine:
                     }
                 )
         except Exception:
-            pass
+            logger.exception("cold start recommendation failed")
         return recs[:limit]
 
     async def _content_recommend(self, profile: dict, n: int) -> list[dict]:
@@ -73,11 +93,14 @@ class RecommendationEngine:
         top_categories = profile.get("top_categories", {})
         recs = []
 
+        num_cats = min(3, len(top_categories))
+        if num_cats == 0:
+            return recs
+
+        per_cat = max(5, n // num_cats)
         for cat, weight in sorted(top_categories.items(), key=lambda x: -x[1])[:3]:
             try:
-                papers = await self._get_papers_by_category(
-                    cat, max(5, n // len(top_categories))
-                )
+                papers = await self._get_papers_by_category(cat, per_cat)
                 for p in papers:
                     recs.append(
                         {
@@ -88,7 +111,7 @@ class RecommendationEngine:
                         }
                     )
             except Exception:
-                pass
+                logger.exception("content recommendation failed for %s", cat)
 
         return recs[:n]
 
@@ -131,7 +154,7 @@ class RecommendationEngine:
     def _interleave(self, *groups: list[dict]) -> list[dict]:
         """Interleave recommendations from different strategies for diversity."""
         result = []
-        max_len = max(len(g) for g in groups)
+        max_len = max(len(g) for g in groups) if groups else 0
         for i in range(max_len):
             for g in groups:
                 if i < len(g):
@@ -148,7 +171,12 @@ class RecommendationEngine:
             (category, limit),
         )
         rows = await cursor.fetchall()
-        return [dict(r) for r in rows]
+        papers = []
+        for r in rows:
+            d = _unpack_paper_row(dict(r))
+            d.pop("raw", None)
+            papers.append(d)
+        return papers
 
     async def _get_random_quality_papers(self, limit: int) -> list[dict]:
         """Get papers with quality scores, shuffled."""
@@ -158,4 +186,9 @@ class RecommendationEngine:
             (limit,),
         )
         rows = await cursor.fetchall()
-        return [dict(r) for r in rows]
+        papers = []
+        for r in rows:
+            d = _unpack_paper_row(dict(r))
+            d.pop("raw", None)
+            papers.append(d)
+        return papers

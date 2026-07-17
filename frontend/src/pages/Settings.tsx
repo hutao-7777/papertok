@@ -3,11 +3,14 @@ import { useNavigate } from "react-router-dom";
 import { api } from "../lib/api";
 import { Button } from "../components/shared/Button";
 import { Spinner } from "../components/shared/Spinner";
+import { useToast } from "../components/shared/Toast";
 
 export function Settings() {
   const navigate = useNavigate();
-  const [settings, setSettings] = useState<Record<string, string>>({});
+  const { showToast } = useToast();
+  const [settings, setSettings] = useState<Record<string, string | boolean>>({});
   const [apiKey, setApiKey] = useState("");
+  const [model, setModel] = useState("deepseek-v4-flash");
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -17,6 +20,8 @@ export function Settings() {
       try {
         const data = await api.getSettings();
         setSettings(data);
+        const m = data.llm_model;
+        if (typeof m === "string" && m) setModel(m);
       } catch {
         /* ok */
       }
@@ -24,13 +29,21 @@ export function Settings() {
   }, []);
 
   const handleSave = async () => {
+    const payload: Record<string, string> = {};
+    if (apiKey.trim()) payload.llm_api_key = apiKey.trim();
+    if (model.trim()) payload.llm_model = model.trim();
+    if (!Object.keys(payload).length) {
+      showToast("没有需要保存的更改", "info");
+      return;
+    }
     try {
-      if (apiKey) await api.updateSettings({ llm_api_key: apiKey });
+      await api.updateSettings(payload);
       setTestResult(null);
       setSaved(true);
       setTimeout(() => setSaved(false), 2000);
-    } catch {
-      /* ignore */
+      showToast("设置已保存", "success");
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : "保存失败", "error");
     }
   };
 
@@ -38,8 +51,8 @@ export function Settings() {
     setTesting(true);
     setTestResult(null);
     try {
-      const key = apiKey || settings.llm_api_key || "";
-      const res = await api.testLLM(key);
+      // Empty key lets the backend test with the saved key.
+      const res = await api.testLLM(apiKey.trim());
       setTestResult(`连接成功 · 模型: ${res.model} · 延迟: ${res.elapsed_ms}ms`);
     } catch (e: unknown) {
       setTestResult(`连接失败: ${e instanceof Error ? e.message : "未知错误"}`);
@@ -47,9 +60,6 @@ export function Settings() {
       setTesting(false);
     }
   };
-
-  const handleClearCache = () => { /* TODO */ };
-  const handleClearHistory = () => { /* TODO */ };
 
   return (
     <div className="min-h-screen bg-page relative">
@@ -73,11 +83,12 @@ export function Settings() {
           <h2 className="font-display text-[16px] text-primary mb-4">LLM 配置</h2>
           <div className="space-y-4">
             <div>
-              <label className="block text-[13px] text-secondary font-body mb-1">
+              <label htmlFor="api-key" className="block text-[13px] text-secondary font-body mb-1">
                 API Key
               </label>
               <div className="flex gap-2">
                 <input
+                  id="api-key"
                   type="password"
                   value={apiKey}
                   onChange={(e) => setApiKey(e.target.value)}
@@ -99,9 +110,12 @@ export function Settings() {
               )}
             </div>
             <div>
-              <label className="block text-[13px] text-secondary font-body mb-1">模型</label>
+              <label htmlFor="llm-model" className="block text-[13px] text-secondary font-body mb-1">模型</label>
               <input
-                defaultValue="deepseek-chat"
+                id="llm-model"
+                value={model}
+                onChange={(e) => setModel(e.target.value)}
+                placeholder="deepseek-v4-flash"
                 className="w-full h-10 px-3 text-[14px] bg-input border-0 border-b border-border focus:border-accent focus:outline-none transition-colors font-body text-primary"
               />
             </div>
@@ -109,40 +123,26 @@ export function Settings() {
         </section>
 
         <section>
-          <h2 className="font-display text-[16px] text-primary mb-4">研究领域</h2>
-          <div className="grid grid-cols-2 gap-2">
-            {[
-              "cs.CV 计算机视觉",
-              "cs.AI 人工智能",
-              "cs.LG 机器学习",
-              "cs.CL 计算语言学",
-              "cs.IR 信息检索",
-              "stat.ML 统计机器学习",
-            ].map((f) => (
-              <label
-                key={f}
-                className="flex items-center gap-2 text-[14px] text-secondary font-body cursor-pointer"
-              >
-                <input
-                  type="checkbox"
-                  defaultChecked={f.startsWith("cs.CV") || f.startsWith("cs.AI")}
-                  className="accent-accent"
-                />
-                {f}
-              </label>
-            ))}
-          </div>
-        </section>
-
-        <section>
           <h2 className="font-display text-[16px] text-primary mb-4">数据管理</h2>
-          <div className="flex gap-4">
-            <Button variant="secondary" size="sm" onClick={handleClearCache}>
-              清空缓存
-            </Button>
-            <Button variant="secondary" size="sm" onClick={handleClearHistory}>
-              清空历史
-            </Button>
+          <div className="p-4 border border-border rounded">
+            <p className="text-[13px] text-secondary font-body mb-3">
+              偏好记录仅用于首页论文推荐，不会用于其他用途。
+            </p>
+            <button
+              onClick={async () => {
+                if (!window.confirm("确定要清空所有偏好记录吗？此操作不可撤销。")) return;
+                try {
+                  const res = await api.clearPreferences();
+                  showToast(`已清空 ${res.deleted} 条偏好记录`, "success");
+                } catch (e) {
+                  showToast(e instanceof Error ? e.message : "清空失败", "error");
+                }
+              }}
+              className="px-4 py-1.5 border border-accent/50 text-accent font-body text-[13px]
+                         hover:bg-accent hover:text-white transition-colors duration-200"
+            >
+              清空所有偏好记录
+            </button>
           </div>
         </section>
 

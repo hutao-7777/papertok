@@ -6,6 +6,33 @@ import json
 from datetime import datetime
 
 
+_BIBTEX_ESCAPES = [
+    ("\\", r"\textbackslash{}"),
+    ("&", r"\&"),
+    ("%", r"\%"),
+    ("#", r"\#"),
+    ("_", r"\_"),
+    ("$", r"\$"),
+]
+
+
+def _bib_escape(s: str) -> str:
+    """Escape BibTeX special characters in free-text fields."""
+    if not isinstance(s, str):
+        s = str(s)
+    for old, new in _BIBTEX_ESCAPES:
+        s = s.replace(old, new)
+    return s
+
+
+def _csv_escape_cell(v) -> str:
+    """Prefix cells that look like spreadsheet formulas to avoid CSV injection."""
+    s = str(v) if v is not None else ""
+    if s and s[0] in ("=", "+", "-", "@"):
+        return "'" + s
+    return s
+
+
 def export_papers(papers: list[dict], format: str) -> tuple[str, str]:
     """
     Export a list of paper dicts in the requested format.
@@ -37,13 +64,18 @@ def _to_bibtex(papers: list[dict]) -> str:
                 except json.JSONDecodeError:
                     authors_list = []
             if authors_list:
-                first_author = authors_list[0].get("name", "unknown").split()[-1]
+                first = authors_list[0]
+                if isinstance(first, dict):
+                    name = first.get("name", "unknown")
+                else:
+                    name = str(first)
+                first_author = name.split()[-1]
 
-        year = p.get("year", datetime.now().year)
+        year = p.get("year") or datetime.now().year
         key = f"{first_author}{year}_{arxiv_id.replace('/', '_')}"
 
         entry = f"""@article{{{key},
-  title = {{{{{p.get('title', '')}}}}},
+  title = {{{{{_bib_escape(p.get('title', ''))}}}}},
   author = {{{{{_format_authors_bibtex(p.get('authors', []))}}}}},
   year = {{{{{year}}}}},
   eprint = {{{{{arxiv_id}}}}},
@@ -62,11 +94,11 @@ def _format_authors_bibtex(authors) -> str:
         try:
             authors = json.loads(authors)
         except json.JSONDecodeError:
-            return authors
+            return _bib_escape(authors)
     if not authors:
         return ""
     names = [a.get("name", a) if isinstance(a, dict) else str(a) for a in authors]
-    return " and ".join(names)
+    return " and ".join(_bib_escape(name) for name in names)
 
 
 def _to_csv(papers: list[dict]) -> str:
@@ -91,13 +123,13 @@ def _to_csv(papers: list[dict]) -> str:
 
         writer.writerow(
             [
-                p.get("title", ""),
-                author_str,
-                p.get("year", ""),
-                p.get("primary_category", ""),
-                p.get("arxiv_id", ""),
-                p.get("pdf_url", ""),
-                p.get("quality_score", ""),
+                _csv_escape_cell(p.get("title", "")),
+                _csv_escape_cell(author_str),
+                _csv_escape_cell(p.get("year", "")),
+                _csv_escape_cell(p.get("primary_category", "")),
+                _csv_escape_cell(p.get("arxiv_id", "")),
+                _csv_escape_cell(p.get("pdf_url", "")),
+                _csv_escape_cell(p.get("quality_score", "")),
             ]
         )
 

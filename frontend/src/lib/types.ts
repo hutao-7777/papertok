@@ -35,15 +35,8 @@ export interface PaperWithQuality extends PaperRecord {
   quality_impact?: number;
 }
 
-export interface SearchResult {
-  ranked: PaperWithQuality[];
-  total: number;
-  iterations: number;
-  query: string;
-}
-
 export interface SSEEvent {
-  type: "stage" | "log" | "result";
+  type: "stage" | "log" | "result" | "error";
   data: Record<string, unknown>;
 }
 
@@ -66,5 +59,36 @@ export interface UserStats {
   total_searches: number;
   total_likes: number;
   total_bookmarks: number;
-  total_papers_cached: number;
+  total_cached_papers: number;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: "user" | "assistant" | "system" | "tool";
+  content: string;
+  toolCall?: ChatToolCall;
+  toolResult?: ChatToolResult;
+  timestamp: number;
+}
+
+export interface ChatToolCall {
+  tool: "search_papers" | "analyze_papers";
+  args: Record<string, unknown>;
+}
+
+export interface ChatToolResult {
+  tool: string;
+  result: {
+    total?: number;
+    papers?: PaperWithQuality[];
+    scores?: Array<{
+      arxiv_id: string;
+      quality_score: number;
+      reasoning: string;
+      novelty: number;
+      rigor: number;
+      impact: number;
+    }>;
+    summary?: string;
+  };
 }

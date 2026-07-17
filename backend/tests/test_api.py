@@ -147,6 +147,13 @@ def app(mock_db, mock_search_agent, mock_recommender):
     app.state.llm = MagicMock()
     app.state.provider = MagicMock()
     app.state.config = MagicMock()
+    # Make the mock config support hasattr/setattr/getattr for setting updates
+    app.state.config.llm_api_key = ""
+    app.state.config.llm_model = "deepseek-chat"
+    app.state.config.llm_base_url = "https://api.deepseek.com/v1"
+    app.state.config.llm_timeout_seconds = 30
+    app.state.config.llm_max_retries = 1
+    app.state.config.llm_provider = "deepseek"
     app.state.tracker = MagicMock()
 
     # Mount routes
@@ -232,20 +239,33 @@ def test_search_streaming(client, mock_search_agent):
         ],
     }
 
-    async def search_side_effect(question):
-        for h in mock_search_agent._event_handlers:
-            h({"type": "log", "message": "Processing..."})
+    async def search_side_effect(question, on_event=None):
+        if on_event:
+            on_event({"type": "log", "message": "Processing..."})
         return original_result
 
     mock_search_agent.search = AsyncMock(side_effect=search_side_effect)
 
-    with client.stream(
-        "POST", "/api/search/stream", json={"question": "test"}
-    ) as resp:
-        assert resp.status_code == 200
-        body = resp.iter_text()
-        content = "".join(list(body))
-        assert "event: log" in content
+    # The streaming route now creates a fresh SearchAgent per request. Patch it
+    # so the test can verify the SSE wire-up with the existing mock.
+    class FakeAgent:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def search(self, question, on_event=None):
+            return await mock_search_agent.search(question, on_event=on_event)
+
+    from unittest.mock import patch
+    with patch("app.routes.search.SearchAgent", FakeAgent):
+        with client.stream(
+            "POST", "/api/search/stream", json={"question": "test"}
+        ) as resp:
+            assert resp.status_code == 200
+            body = resp.iter_text()
+            content = "".join(list(body))
+            assert "event: log" in content
+            assert "event: result" in content
+            assert "ranked" in content
 
 
 # ---------------------------------------------------------------------------
@@ -406,18 +426,20 @@ def test_get_settings(client, mock_db):
 
 
 def test_get_settings_empty(client, mock_db):
-    """GET /api/settings with no settings returns empty dict."""
+    """GET /api/settings with no settings still exposes defaults/masks."""
     mock_db.get_all_settings = AsyncMock(return_value={})
     resp = client.get("/api/settings")
     assert resp.status_code == 200
-    assert resp.json() == {}
+    data = resp.json()
+    assert data.get("has_llm_api_key") is False
+    assert data.get("llm_model") == "deepseek-chat"
 
 
 def test_update_settings(client, mock_db):
     """PUT /api/settings should update settings."""
     resp = client.put(
         "/api/settings",
-        json={"settings": {"llm_model": "deepseek-chat", "target_min": "50"}},
+        json={"llm_model": "deepseek-chat", "target_min": "50"},
     )
     assert resp.status_code == 200
     assert resp.json() == {"ok": True}
@@ -425,7 +447,7 @@ def test_update_settings(client, mock_db):
 
 
 def test_test_llm_failure(client):
-    """POST /api/settings/test-llm with bad credentials returns ok=False."""
+    """POST /api/settings/test-llm with bad credentials returns 502."""
     resp = client.post(
         "/api/settings/test-llm",
         json={
@@ -433,9 +455,9 @@ def test_test_llm_failure(client):
             "base_url": "https://invalid.example.com/v1",
         },
     )
-    assert resp.status_code == 200
+    assert resp.status_code == 502
     data = resp.json()
-    assert "ok" in data
+    assert "detail" in data
 
 
 # ---------------------------------------------------------------------------
@@ -562,7 +584,7 @@ def test_export_not_found(client, mock_db):
 
 
 def test_export_invalid_format(client, mock_db):
-    """POST /api/export with bad format should return 400."""
+    """POST /api/export with bad format should return 422 (Pydantic validation)."""
     mock_db.get_cached_papers = AsyncMock(
         return_value={
             "2301.12345": {
@@ -585,4 +607,4 @@ def test_export_invalid_format(client, mock_db):
     resp = client.post(
         "/api/export", json={"ids": ["2301.12345"], "format": "xml"}
     )
-    assert resp.status_code == 400
+    assert resp.status_code == 422

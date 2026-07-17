@@ -58,6 +58,8 @@ async def update_subscription(sub_id: int, req: SubscriptionUpdate, request: Req
         data["frequency"] = req.frequency
     if req.enabled is not None:
         data["enabled"] = 1 if req.enabled else 0
+    if not data:
+        raise HTTPException(status_code=400, detail="没有提供可更新的字段")
     ok = await db.update_subscription(sub_id, data)
     if not ok:
         raise HTTPException(status_code=404, detail="订阅未找到")

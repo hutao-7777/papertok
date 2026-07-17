@@ -1,21 +1,24 @@
 import { useState, useEffect, useRef } from "react";
-
-interface SSEEvent {
-  type: string;
-  data: Record<string, unknown>;
-}
+import type { SSEEvent } from "../lib/types";
+import { BASE_URL } from "../lib/api";
 
 interface UseSSEResult {
   events: SSEEvent[];
   isConnected: boolean;
+  done: boolean;
   error: string | null;
 }
 
-export function useSSE(url: string | null, body: unknown): UseSSEResult {
+export function useSSE(url: string | null, body: unknown, nonce?: number): UseSSEResult {
   const [events, setEvents] = useState<SSEEvent[]>([]);
   const [isConnected, setIsConnected] = useState(false);
+  const [done, setDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const eventsRef = useRef<SSEEvent[]>([]);
+  // body is consumed only when a new stream starts (url/nonce change), so it
+  // stays in a ref and out of the effect deps.
+  const bodyRef = useRef(body);
+  bodyRef.current = body;
 
   useEffect(() => {
     if (!url) return;
@@ -23,54 +26,64 @@ export function useSSE(url: string | null, body: unknown): UseSSEResult {
     setEvents([]);
     eventsRef.current = [];
     setIsConnected(false);
+    setDone(false);
     setError(null);
 
     const controller = new AbortController();
 
     void (async () => {
       try {
-        const baseUrl = import.meta.env.VITE_API_URL || "http://localhost:8000";
-        const res = await fetch(`${baseUrl}${url}`, {
+        const res = await fetch(`${BASE_URL}${url}`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
+          body: JSON.stringify(bodyRef.current),
           signal: controller.signal,
         });
 
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if (!res.ok) {
+          let detail = `HTTP ${res.status}`;
+          try {
+            const errBody = await res.json();
+            if (errBody && typeof errBody.detail === "string") detail = errBody.detail;
+          } catch { /* non-JSON error body, keep default message */ }
+          throw new Error(detail);
+        }
 
         setIsConnected(true);
         const reader = res.body?.getReader();
-        if (!reader) return;
+        if (!reader) throw new Error("响应流不可用");
 
         const decoder = new TextDecoder();
         let buffer = "";
+        let currentType = "";
 
         while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
+          const { done: streamDone, value } = await reader.read();
+          if (streamDone) break;
 
           buffer += decoder.decode(value, { stream: true });
 
           // Parse SSE lines
           const lines = buffer.split("\n");
           buffer = lines.pop() || "";
-
-          let currentType = "";
           for (const line of lines) {
             if (line.startsWith("event: ")) {
               currentType = line.slice(7);
             } else if (line.startsWith("data: ")) {
               try {
                 const data: Record<string, unknown> = JSON.parse(line.slice(6));
-                const evt = { type: currentType, data };
+                const evt: SSEEvent = { type: currentType as SSEEvent["type"], data };
                 eventsRef.current = [...eventsRef.current, evt];
                 setEvents([...eventsRef.current]);
-                currentType = "";
-              } catch { /* skip malformed JSON */ }
+              } catch {
+                // skip malformed JSON; don't let a stale event type bleed
+                // into the next data line
+              }
+              currentType = "";
             }
           }
         }
+        setDone(true);
       } catch (e: unknown) {
         if (e instanceof DOMException && e.name === "AbortError") return;
         setError(e instanceof Error ? e.message : "连接失败");
@@ -80,7 +93,7 @@ export function useSSE(url: string | null, body: unknown): UseSSEResult {
     })();
 
     return () => controller.abort();
-  }, [url, JSON.stringify(body)]);
+  }, [url, nonce]);
 
-  return { events, isConnected, error };
+  return { events, isConnected, done, error };
 }

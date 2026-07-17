@@ -6,16 +6,16 @@ router = APIRouter()
 
 
 @router.get("/recommend")
-async def recommend(limit: int = Query(default=20, ge=1, le=100), request: Request = None):
-    """Get personalized paper recommendations."""
+async def recommend(request: Request, limit: int = Query(default=20, ge=1, le=100)):
+    """Get personalized paper recommendations (does not log to recommendation_log)."""
     engine = request.app.state.recommender
-    recs = await engine.recommend(limit)
+    recs = await engine.recommend(limit, save_log=False)
     return recs
 
 
 @router.post("/recommend/refresh")
-async def recommend_refresh(limit: int = Query(default=20, ge=1, le=100), request: Request = None):
-    """Force a new recommendation generation."""
+async def recommend_refresh(request: Request, limit: int = Query(default=20, ge=1, le=100)):
+    """Force a new recommendation generation and log it."""
     engine = request.app.state.recommender
-    recs = await engine.recommend(limit)
+    recs = await engine.recommend(limit, save_log=True)
     return recs

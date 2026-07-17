@@ -12,7 +12,7 @@ export function TopBar({ showBack = false }: { showBack?: boolean }) {
           </button>
         )}
         <Link to="/" className="font-display text-[16px] text-text-primary tracking-wider no-underline">
-          PaperAgent
+          PaperTok
         </Link>
       </div>
       <div className="ml-auto flex items-center gap-3">
@@ -22,11 +22,6 @@ export function TopBar({ showBack = false }: { showBack?: boolean }) {
         <Link to="/settings" className="text-[13px] text-text-secondary hover:text-accent transition-colors font-body">
           设置
         </Link>
-        {/* Dark mode toggle */}
-        <button onClick={() => document.documentElement.classList.toggle("dark")}
-          className="text-[13px] text-text-tertiary hover:text-text-primary transition-colors ml-1">
-          {typeof window !== "undefined" && document.documentElement.classList.contains("dark") ? "☀" : "☾"}
-        </button>
       </div>
     </header>
   );

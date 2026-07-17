@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useCallback } from "react";
+import React, { createContext, useContext, useState, useCallback, useRef } from "react";
 
 interface Toast {
   id: number;
@@ -16,14 +16,13 @@ export function useToast() { return useContext(ToastContext); }
 
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const [counter, setCounter] = useState(0);
+  const idRef = useRef(0);
 
   const showToast = useCallback((message: string, type: "info" | "success" | "error" = "info") => {
-    const id = counter;
-    setCounter(c => c + 1);
+    const id = ++idRef.current;
     setToasts(prev => [...prev, { id, message, type }]);
     setTimeout(() => setToasts(prev => prev.filter(t => t.id !== id)), 3000);
-  }, [counter]);
+  }, []);
 
   return (
     <ToastContext.Provider value={{ showToast }}>

@@ -205,8 +205,11 @@ class DeepSeekChatClient(LLMClient):
     # ------------------------------------------------------------------
 
     def _build_headers(self) -> dict[str, str]:
+        key = (self._api_key or "").strip()
+        if not key:
+            raise LLMError("DeepSeek API Key 未配置，请在设置页面填入 API Key")
         return {
-            "Authorization": f"Bearer {self._api_key}",
+            "Authorization": f"Bearer {key}",
             "Content-Type": "application/json",
             "Accept": "application/json",
         }

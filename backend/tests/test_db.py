@@ -301,7 +301,7 @@ async def test_subscription_crud(db: Database):
     assert subs[0]["keywords"] == ["transformer", "attention"]
     assert subs[0]["categories"] == ["cs.CV", "cs.AI"]
     assert subs[0]["frequency"] == "weekly"
-    assert subs[0]["enabled"] == 1
+    assert subs[0]["enabled"] is True
 
     # Update
     updated = await db.update_subscription(sub_id, {
@@ -314,11 +314,11 @@ async def test_subscription_crud(db: Database):
     subs = await db.get_subscriptions()
     assert subs[0]["keywords"] == ["diffusion"]
     assert subs[0]["frequency"] == "daily"
-    assert subs[0]["enabled"] == 0
+    assert subs[0]["enabled"] is False
 
     # Update non-existent
     updated = await db.update_subscription(999, {"keywords": ["x"]})
-    assert updated is True  # SQL returns True even when no rows match
+    assert updated is False  # rowcount is now checked
 
     # Delete
     deleted = await db.delete_subscription(sub_id)

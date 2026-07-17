@@ -1,0 +1,9 @@
+# Local database / vector store (may contain plaintext API keys in settings)
+data/
+# Tests and caches
+tests/
+.pytest_cache/
+__pycache__/
+*.pyc
+# Local env file with secrets
+.env
