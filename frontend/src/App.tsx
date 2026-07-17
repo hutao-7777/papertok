@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { Routes, Route } from "react-router-dom";
 import { ToastProvider } from "./components/shared/Toast";
 import { Layout } from "./components/layout/Layout";
 import { Home } from "./pages/Home";
@@ -11,17 +11,15 @@ import "./styles/globals.css";
 export default function App() {
   return (
     <ToastProvider>
-      <BrowserRouter>
-        <Routes>
-          <Route element={<Layout />}>
-            <Route path="/" element={<Home />} />
-            <Route path="/search" element={<SearchResults />} />
-            <Route path="/paper/:arxivId" element={<PaperDetail />} />
-            <Route path="/settings" element={<Settings />} />
-            <Route path="/subscriptions" element={<Subscriptions />} />
-          </Route>
-        </Routes>
-      </BrowserRouter>
+      <Routes>
+        <Route element={<Layout />}>
+          <Route path="/" element={<Home />} />
+          <Route path="/search" element={<SearchResults />} />
+          <Route path="/paper/:arxivId" element={<PaperDetail />} />
+          <Route path="/settings" element={<Settings />} />
+          <Route path="/subscriptions" element={<Subscriptions />} />
+        </Route>
+      </Routes>
     </ToastProvider>
   );
 }
