@@ -150,10 +150,9 @@ class TestEnvVarLoading:
 
     def test_env_vars_dont_leak_between_tests(self):
         """Without env vars set, load should return defaults."""
-        with patch.dict(os.environ, {}, clear=True):
-            cfg = AgentConfig.load()
-            assert cfg.target_min == 20
-            assert cfg.llm_api_key == ""
+        cfg = AgentConfig.load(db_path=":memory:", _env={})
+        assert cfg.target_min == 20
+        assert cfg.llm_api_key == ""
 
 
 # ---------------------------------------------------------------------------

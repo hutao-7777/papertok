@@ -101,7 +101,7 @@ class AgentConfig:
     # ------------------------------------------------------------------
 
     @classmethod
-    def load(cls, db_path: Optional[str] = None) -> "AgentConfig":
+    def load(cls, db_path: Optional[str] = None, *, _env: Optional[dict] = None) -> "AgentConfig":
         """Load configuration from environment → SQLite → defaults.
 
         Resolution order (highest priority first):
@@ -146,6 +146,7 @@ class AgentConfig:
 
         # 3. Overlay environment variables (highest priority)
         # Build a reverse map: field_name → list of env var names
+        env_source = _env if _env is not None else os.environ
         field_to_env: dict[str, list[str]] = {}
         for env_name, field_name in _ENV_VAR_MAP.items():
             field_to_env.setdefault(field_name, []).append(env_name)
@@ -158,7 +159,7 @@ class AgentConfig:
 
         for field_name, env_names in field_to_env.items():
             for env_name in env_names:
-                raw = os.environ.get(env_name)
+                raw = env_source.get(env_name)
                 if raw is not None and raw != "":
                     kwargs[field_name] = cls._convert_value(field_name, raw)
                     break  # first non-empty env var wins

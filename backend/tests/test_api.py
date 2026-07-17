@@ -203,10 +203,39 @@ def test_search_non_streaming(client, mock_search_agent):
 
 def test_search_streaming(client, mock_search_agent):
     """POST /api/search/stream should return SSE stream."""
+    # Save the original return value before replacing
+    original_result = {
+        "question": "test",
+        "source": "arxiv",
+        "final_query": "test query",
+        "total": 10,
+        "iterations": 2,
+        "history": [],
+        "ranked": [
+            {
+                "arxiv_id": "2301.12345",
+                "title": "Test Paper",
+                "authors": [{"name": "Author One"}],
+                "abstract": "An abstract.",
+                "year": 2023,
+                "primary_category": "cs.AI",
+                "categories": ["cs.AI"],
+                "doi": "",
+                "pdf_url": "http://example.com/pdf",
+                "published": "2023-01-15",
+                "updated": "2023-01-16",
+                "comment": "",
+                "journal_ref": "",
+                "raw": {},
+                "rank": 1,
+            }
+        ],
+    }
+
     async def search_side_effect(question):
         for h in mock_search_agent._event_handlers:
             h({"type": "log", "message": "Processing..."})
-        return mock_search_agent.search.return_value
+        return original_result
 
     mock_search_agent.search = AsyncMock(side_effect=search_side_effect)
 
