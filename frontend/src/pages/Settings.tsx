@@ -52,7 +52,12 @@ export function Settings() {
   const handleClearHistory = () => { /* TODO */ };
 
   return (
-    <div className="min-h-screen bg-page">
+    <div className="min-h-screen bg-page relative">
+      {/* Orchid decoration */}
+      <div className="fixed right-0 bottom-0 w-32 h-32 opacity-15 pointer-events-none z-0">
+        <img src="/images/orchid-spray.svg" alt=""
+             className="w-full h-full object-contain" />
+      </div>
       <header className="h-12 border-b border-border flex items-center px-4 md:px-8">
         <button
           onClick={() => navigate(-1)}

@@ -17,12 +17,12 @@ export function HeroSearch() {
 
   return (
     <section className="relative min-h-[70dvh] flex flex-col items-center justify-center overflow-hidden bg-page">
-      {/* Ink wash mountain background — placeholder gradient for now */}
-      <div className="absolute inset-0 z-0 opacity-30"
-        style={{
-          background: "radial-gradient(ellipse at 50% 30%, #D4CFC4 0%, transparent 60%), linear-gradient(to bottom, #E8E2D8 0%, #F7F3ED 100%)",
-        }}
-      />
+      {/* Ink wash mountain background */}
+      <div className="absolute inset-0 z-0 overflow-hidden">
+        <img src="/images/landscape-mountain-water.svg" alt=""
+             className="w-full h-full object-cover opacity-60"
+             style={{ filter: 'saturate(0.4) brightness(1.05)' }} />
+      </div>
 
       {/* Fade to content below */}
       <div className="absolute bottom-0 inset-x-0 h-24 z-10 bg-gradient-to-t from-page to-transparent" />

@@ -6,12 +6,17 @@ import { QualityDetail } from "../components/quality/QualityDetail";
 import { Spinner } from "../components/shared/Spinner";
 import { Button } from "../components/shared/Button";
 import { EmptyState } from "../components/shared/EmptyState";
+import { useToast } from "../components/shared/Toast";
+import { PaperCard } from "../components/paper/PaperCard";
 
 export function PaperDetail() {
   const { arxivId } = useParams<{ arxivId: string }>();
   const navigate = useNavigate();
+  const { showToast } = useToast();
   const [paper, setPaper] = useState<PaperWithQuality | null>(null);
   const [loading, setLoading] = useState(true);
+  const [similarPapers, setSimilarPapers] = useState<PaperWithQuality[]>([]);
+  const [similarLoading, setSimilarLoading] = useState(true);
 
   useEffect(() => {
     if (!arxivId) return;
@@ -27,6 +32,25 @@ export function PaperDetail() {
       }
     })();
   }, [arxivId]);
+
+  useEffect(() => {
+    if (!paper) return;
+    // Try to fetch similar papers by category
+    (async () => {
+      setSimilarLoading(true);
+      try {
+        const res = await fetch(`http://localhost:8000/api/papers/${paper.arxiv_id}/similar`);
+        if (res.ok) {
+          const data = await res.json();
+          setSimilarPapers(data.similar || []);
+        }
+      } catch {
+        // paper detail works fine without similar papers
+      } finally {
+        setSimilarLoading(false);
+      }
+    })();
+  }, [paper]);
 
   if (loading) {
     return (
@@ -72,7 +96,12 @@ export function PaperDetail() {
         </button>
       </header>
 
-      <article className="max-w-[780px] mx-auto px-4 md:px-8 py-8">
+      <article className="relative max-w-[780px] mx-auto px-4 md:px-8 py-8">
+        {/* Plum blossom decoration */}
+        <div className="absolute right-0 top-0 w-36 h-36 opacity-20 pointer-events-none overflow-hidden">
+          <img src="/images/plum-blossom-branch.svg" alt=""
+               className="w-full h-full object-contain" />
+        </div>
         <h1 className="font-display text-[32px] font-bold leading-tight text-primary mb-4">
           {paper.title}
         </h1>
@@ -86,7 +115,16 @@ export function PaperDetail() {
               <span>{paper.categories.join(" · ")} · </span>
             )}
             {paper.year && <span>{paper.year} · </span>}
-            <span className="font-mono">arxiv:{paper.arxiv_id}</span>
+            <span
+              className="font-mono cursor-pointer hover:text-accent transition-colors"
+              onClick={() => {
+                navigator.clipboard.writeText(paper.arxiv_id);
+                showToast("已复制 arXiv ID", "success");
+              }}
+              title="点击复制 arXiv ID"
+            >
+              arxiv:{paper.arxiv_id}
+            </span>
             {paper.doi && <span className="font-mono"> · doi:{paper.doi}</span>}
           </p>
           {paper.published && (
@@ -123,13 +161,13 @@ export function PaperDetail() {
                 <Button variant="primary">📄 查看 PDF</Button>
               </a>
             )}
-            <Button variant="secondary" onClick={() => api.recordPreference(paper.arxiv_id, "like")}>
+            <Button variant="secondary" onClick={async () => { await api.recordPreference(paper.arxiv_id, "like"); showToast("已记录偏好", "success"); }}>
               👍 有用
             </Button>
-            <Button variant="secondary" onClick={() => api.recordPreference(paper.arxiv_id, "dislike", -0.5)}>
+            <Button variant="secondary" onClick={async () => { await api.recordPreference(paper.arxiv_id, "dislike", -0.5); showToast("已记录偏好", "success"); }}>
               👎 不相关
             </Button>
-            <Button variant="secondary" onClick={() => api.recordPreference(paper.arxiv_id, "bookmark")}>
+            <Button variant="secondary" onClick={async () => { await api.recordPreference(paper.arxiv_id, "bookmark"); showToast("已收藏", "success"); }}>
               ☆ 收藏
             </Button>
             <Button variant="ghost" onClick={() => api.exportPapers([paper.arxiv_id], "bibtex")}>
@@ -140,9 +178,19 @@ export function PaperDetail() {
 
         <section>
           <h2 className="font-display text-[16px] text-secondary mb-3">相似论文推荐</h2>
-          <p className="text-[13px] text-tertiary font-body">
-            搜索更多后，这里会显示相关论文
-          </p>
+          {similarLoading ? (
+            <Spinner size={20} className="text-tertiary" />
+          ) : similarPapers.length > 0 ? (
+            <div className="space-y-0">
+              {similarPapers.map((p) => (
+                <PaperCard key={p.arxiv_id} paper={p} onClick={() => navigate(`/paper/${p.arxiv_id}`)} showActions={false} />
+              ))}
+            </div>
+          ) : (
+            <p className="text-[13px] text-tertiary font-body">
+              搜索更多后，这里会显示相关论文
+            </p>
+          )}
         </section>
       </article>
     </div>

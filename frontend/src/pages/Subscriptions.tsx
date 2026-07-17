@@ -52,7 +52,12 @@ export function Subscriptions() {
   };
 
   return (
-    <div className="min-h-screen bg-page">
+    <div className="min-h-screen bg-page relative">
+      {/* Chrysanthemum decoration */}
+      <div className="absolute left-0 top-12 w-32 h-32 opacity-15 pointer-events-none overflow-hidden">
+        <img src="/images/chrysanthemum-bloom.svg" alt=""
+             className="w-full h-full object-contain" />
+      </div>
       <header className="h-12 border-b border-border flex items-center justify-between px-4 md:px-8">
         <div className="flex items-center gap-4">
           <button

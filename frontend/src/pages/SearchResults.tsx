@@ -28,6 +28,11 @@ export function SearchResults() {
 
   return (
     <div className="min-h-screen bg-page">
+      {/* Bamboo decoration - right edge */}
+      <div className="fixed right-0 top-12 bottom-0 w-12 opacity-10 pointer-events-none z-0 hidden md:block">
+        <img src="/images/bamboo-silhouette.svg" alt=""
+             className="w-full h-full object-cover" />
+      </div>
       <header className="sticky top-0 z-40 bg-page/95 backdrop-blur-sm border-b border-border">
         <div className="max-w-[1200px] mx-auto flex items-center gap-4 px-4 md:px-8 h-12">
           <button

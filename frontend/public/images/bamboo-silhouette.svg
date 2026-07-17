@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 600" fill="none">
+  <!-- Main bamboo stalk -->
+  <rect x="28" y="0" width="4" height="350" rx="2" fill="#9B9288" opacity="0.3"/>
+  <!-- Nodes -->
+  <rect x="26" y="80" width="8" height="3" rx="1" fill="#6B6358" opacity="0.25"/>
+  <rect x="26" y="160" width="8" height="3" rx="1" fill="#6B6358" opacity="0.25"/>
+  <rect x="26" y="240" width="8" height="3" rx="1" fill="#6B6358" opacity="0.25"/>
+  <!-- Second bamboo stalk -->
+  <rect x="10" y="40" width="3.5" height="400" rx="1.5" fill="#9B9288" opacity="0.2"/>
+  <rect x="8" y="120" width="7" height="2.5" rx="1" fill="#6B6358" opacity="0.2"/>
+  <rect x="8" y="210" width="7" height="2.5" rx="1" fill="#6B6358" opacity="0.2"/>
+  <rect x="8" y="310" width="7" height="2.5" rx="1" fill="#6B6358" opacity="0.2"/>
+  <!-- Leaves (simple curved lines) -->
+  <path d="M32 100 Q20 90 15 70" stroke="#9B9288" stroke-width="1" fill="none" opacity="0.25"/>
+  <path d="M32 180 Q20 170 12 190" stroke="#9B9288" stroke-width="1" fill="none" opacity="0.2"/>
+  <path d="M14 140 Q6 130 2 150" stroke="#9B9288" stroke-width="0.8" fill="none" opacity="0.2"/>
+  <path d="M14 250 Q6 240 3 260" stroke="#9B9288" stroke-width="0.8" fill="none" opacity="0.2"/>
+  <!-- Ground shadow suggestion -->
+  <ellipse cx="20" cy="500" rx="25" ry="10" fill="#B0A89C" opacity="0.1"/>
+</svg>

@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 600" fill="none">
+  <defs>
+    <linearGradient id="fade1" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#F7F3ED" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#F7F3ED" stop-opacity="1"/>
+    </linearGradient>
+  </defs>
+  <!-- Far mountains -->
+  <path d="M0 350 Q150 180 300 280 Q400 340 500 260 Q600 190 700 240 Q800 290 900 220 Q1000 160 1200 200 L1200 600 L0 600Z" fill="#C8C0B4" opacity="0.4"/>
+  <!-- Mid mountains -->
+  <path d="M0 420 Q100 300 250 380 Q350 430 450 350 Q550 280 650 360 Q750 440 850 320 Q950 240 1050 350 Q1150 430 1200 380 L1200 600 L0 600Z" fill="#B0A89C" opacity="0.35"/>
+  <!-- Near mountains -->
+  <path d="M0 480 Q80 400 200 450 Q300 490 400 420 Q500 360 600 430 Q700 500 800 440 Q900 380 1000 440 Q1100 500 1200 420 L1200 600 L0 600Z" fill="#9B9288" opacity="0.25"/>
+  <!-- Mist layer -->
+  <ellipse cx="600" cy="400" rx="500" ry="80" fill="#EDE8E0" opacity="0.5"/>
+  <!-- Water surface -->
+  <path d="M0 500 Q300 480 600 500 Q900 520 1200 500 L1200 600 L0 600Z" fill="#E8E2D8" opacity="0.6"/>
+  <!-- Solitary boat -->
+  <path d="M520 490 L560 490 L555 495 L525 495Z" fill="#6B6358" opacity="0.5"/>
+  <line x1="540" y1="490" x2="540" y2="510" stroke="#6B6358" stroke-width="0.5" opacity="0.4"/>
+  <!-- Fade to page background at bottom -->
+  <rect x="0" y="500" width="1200" height="100" fill="url(#fade1)"/>
+</svg>
