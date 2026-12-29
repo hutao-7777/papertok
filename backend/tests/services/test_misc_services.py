@@ -168,3 +168,37 @@ def test_chat_service_parse_tool_calls():
     assert calls[0][0] == "search_papers"
     assert calls[0][1] == {"query": "q"}
     assert ChatService.parse_tool_calls("no tools") == []
+
+
+async def test_chat_service_tool_results_use_valid_openai_roles(env):
+    """A role="tool" message without tool_call_id is rejected by OpenAI-compatible APIs."""
+    cfg = AgentConfig.load(_env={})
+
+    class FakeSearch:
+        async def run(self, question, emit=None):
+            return {"ranked": [{"arxiv_id": "a1", "title": "T", "authors": [], "year": 2024,
+                                "abstract": "A", "quality_score": None}], "total": 1}
+
+    class FakeScoring:
+        async def rescore(self, criterion, papers, emit=None):
+            return {}
+
+    llm = ScriptedLLM([
+        'Searching.\n[TOOL:search_papers] {"query": "diffusion"} [/TOOL]',
+        "Final answer.",
+    ])
+    svc = ChatService(llm, cfg, FakeSearch(), FakeScoring(), env["papers"])
+    events: list[dict] = []
+
+    async def emit(e):
+        events.append(e)
+
+    await svc.run([{"role": "user", "content": "find papers"}], [], emit)
+
+    # Two LLM calls: round 1 (tool call) and round 2 (final answer).
+    assert len(llm.calls) == 2
+    second_round_messages = llm.calls[1]
+    assert all(m["role"] != "tool" for m in second_round_messages)
+    # The tool result must still be fed back to the model.
+    assert any("a1" in m["content"] for m in second_round_messages[1:])
+    assert events[-1]["type"] == "done"

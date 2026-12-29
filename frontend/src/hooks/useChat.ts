@@ -96,11 +96,16 @@ export function useChat(arxivIds: string[] = []): UseChatReturn {
 
                 if (currentType === "text_delta" && data.content) {
                   accumulatedContent += data.content;
+                  // Hide pseudo tool-call markup from the rendered bubble.
+                  const displayContent = accumulatedContent
+                    .replace(/\[TOOL:[^\]]*\][\s\S]*?\[\/TOOL\]/g, "")
+                    .replace(/\[TOOL:[\s\S]*$/, "")
+                    .trim();
                   setMessages(prev => {
                     const updated = [...prev];
                     const last = updated[updated.length - 1];
                     if (last && last.role === "assistant") {
-                      updated[updated.length - 1] = { ...last, content: accumulatedContent };
+                      updated[updated.length - 1] = { ...last, content: displayContent };
                     }
                     return updated;
                   });

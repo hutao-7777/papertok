@@ -112,13 +112,21 @@ class ChatService:
                 assistant_text = assistant_text.strip() or "我来帮你处理。"
                 full_messages.append({"role": "assistant", "content": assistant_text})
 
+                tool_results: list[str] = []
                 for tool_name, args, _span in tool_calls:
                     await emit({"type": "tool_call", "tool": tool_name, "args": args})
                     result = await self._execute_tool(tool_name, args)
                     await emit({"type": "tool_result", "tool": tool_name, "result": result})
-                    full_messages.append(
-                        {"role": "tool", "content": json.dumps(result, ensure_ascii=False)}
+                    tool_results.append(
+                        f"[{tool_name}] {json.dumps(result, ensure_ascii=False)}"
                     )
+                # Pseudo tool-calling: no real OpenAI tool_calls were emitted, so a
+                # role="tool" message would be rejected (missing tool_call_id).
+                # Feed the results back as a single user message instead.
+                full_messages.append({
+                    "role": "user",
+                    "content": "工具返回结果：\n" + "\n".join(tool_results),
+                })
 
             await emit({"type": "done"})
         except Exception as exc:
