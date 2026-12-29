@@ -1,4 +1,9 @@
-from app.domain.fusion import deduplicate, fuse_candidates_rrf
+from app.domain.fusion import (
+    LANE_WEIGHTS,
+    RRF_K,
+    deduplicate,
+    fuse_candidates_rrf,
+)
 from app.domain.models import PaperRecord
 
 
@@ -17,10 +22,15 @@ def test_deduplicate_by_arxiv_id_doi_and_title():
 
 
 def test_fuse_prefers_paper_in_both_lanes():
-    both = _paper("1", title="diffusion model", abstract="diffusion model image generation")
-    only = _paper("2", title="image synthesis", abstract="diffusion model image generation")
+    assert LANE_WEIGHTS["relevance"] > LANE_WEIGHTS["recent"]
+    assert RRF_K == 60
+    # Titles contain no query terms so lexical signals tie between the papers.
+    both = _paper("1", title="alpha paper", abstract="diffusion model image generation")
+    only = _paper("2", title="beta paper", abstract="diffusion model image generation")
     fused = fuse_candidates_rrf("diffusion model", {"relevance": [only, both], "recent": [both]})
     assert fused[0][0].arxiv_id == "1"
+    relevance_only = fuse_candidates_rrf("diffusion model", {"relevance": [only, both]})
+    assert relevance_only[0][0].arxiv_id == "2"
 
 
 def test_fuse_empty_lanes():
