@@ -2,6 +2,7 @@
 
 from fastapi import APIRouter, Request
 
+from ...errors import InvalidInputError
 from ..deps import get_services
 from ..schemas import TestLLMRequest
 
@@ -16,7 +17,10 @@ async def get_settings(request: Request):
 @router.put("/settings")
 async def put_settings(request: Request):
     services = get_services(request)
-    body = await request.json()
+    try:
+        body = await request.json()
+    except ValueError as exc:
+        raise InvalidInputError("请求体不是合法的 JSON") from exc
     await services.settings.update(body)
     return {"ok": True}
 

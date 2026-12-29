@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 
 from app.infra.db.database import Database, migrate_legacy_db
@@ -231,3 +233,18 @@ def test_migrate_legacy_db_copies_once(tmp_path, monkeypatch):
     target.write_bytes(b"new")
     migrate_legacy_db(str(target))
     assert target.read_bytes() == b"new"
+
+
+def test_migrate_legacy_db_copies_wal_sidecars(tmp_path, monkeypatch):
+    from app.infra.db import database as db_mod
+    legacy = tmp_path / "backend" / "data" / "paperagent.db"
+    legacy.parent.mkdir(parents=True)
+    legacy.write_bytes(b"main")
+    Path(str(legacy) + "-wal").write_bytes(b"wal")
+    Path(str(legacy) + "-shm").write_bytes(b"shm")
+    target = tmp_path / "data" / "paperagent.db"
+    monkeypatch.setattr(db_mod, "_legacy_db_path", lambda: legacy)
+    migrate_legacy_db(str(target))
+    assert target.read_bytes() == b"main"
+    assert Path(str(target) + "-wal").read_bytes() == b"wal"
+    assert Path(str(target) + "-shm").read_bytes() == b"shm"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 from typing import AsyncIterator, Awaitable, Callable
 
@@ -45,5 +46,6 @@ async def sse_stream(run: Callable[[Emitter], Awaitable[None]]) -> AsyncIterator
                 break
             yield f"event: {evt['type']}\ndata: {json.dumps(evt, ensure_ascii=False)}\n\n"
     finally:
-        if not task.done():
-            task.cancel()
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task

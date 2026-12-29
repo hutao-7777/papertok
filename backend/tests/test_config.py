@@ -3,6 +3,8 @@
 import sqlite3
 from pathlib import Path
 
+import pytest
+
 from app.config import AgentConfig, _base_dir, _default_db_path
 
 
@@ -26,7 +28,12 @@ def test_bool_conversion():
     assert cfg.quality_scoring_enabled is False
 
 
-def test_default_db_path_is_absolute():
+@pytest.mark.real_default_db_path
+def test_default_db_path_is_absolute(monkeypatch):
+    def _blocked(*args, **kwargs):
+        raise sqlite3.OperationalError("isolated test: database access blocked")
+
+    monkeypatch.setattr(sqlite3, "connect", _blocked)
     cfg = AgentConfig.load(_env={})
     assert Path(cfg.db_path).is_absolute()
     assert cfg.db_path.endswith("data/paperagent.db") or cfg.db_path.endswith("data\\paperagent.db")

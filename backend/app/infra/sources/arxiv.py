@@ -14,6 +14,7 @@ from datetime import datetime
 import httpx
 
 from ...domain.models import PaperRecord
+from ...errors import ProviderError
 from .base import ProviderSearchResult, RetrievalCapabilities, SearchMetadata
 
 
@@ -82,11 +83,15 @@ class ArxivProvider:
             "sortBy": sort_by,
         }
 
-        async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
-            resp = await client.get(self.BASE_URL, params=params)
-            resp.raise_for_status()
-
-        return self._parse_response(resp.text, page, limit)
+        try:
+            async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
+                resp = await client.get(self.BASE_URL, params=params)
+                resp.raise_for_status()
+            return self._parse_response(resp.text, page, limit)
+        except httpx.HTTPError as exc:
+            raise ProviderError(f"arXiv 请求失败: {exc}") from exc
+        except (ET.ParseError, ValueError) as exc:
+            raise ProviderError(f"arXiv 响应解析失败: {exc}") from exc
 
     # ------------------------------------------------------------------
     # Rate limiting

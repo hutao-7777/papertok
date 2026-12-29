@@ -91,6 +91,18 @@ async def test_invalid_generated_query_falls_back_to_safe(repos):
     assert provider.calls[0]["lane"] == "relevance"
 
 
+async def test_unprefixed_generated_query_falls_back_to_safe(repos):
+    papers, search_repo = repos
+    cfg = AgentConfig.load(_env={"MAX_ITERATIONS": "1"})
+    provider = FakeProvider(totals=[50], hits=[_rec("a1")])
+    natural_language = json.dumps({"query": "find papers about diffusion models"})
+    llm = ScriptedLLM([INTENT, natural_language, "[]"])
+    svc = _svc(cfg, llm, provider, papers, search_repo)
+    out = await svc.run("q")
+    assert out["final_query"] == 'all:"diffusion model"'
+    assert provider.calls[0]["query"] == 'all:"diffusion model"'
+
+
 async def test_scoring_merges_sorts_and_caches_metadata_without_wiping(repos):
     papers, search_repo = repos
     cfg = AgentConfig.load(_env={"MAX_ITERATIONS": "1"})

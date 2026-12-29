@@ -14,6 +14,11 @@ def test_validate_rejects_unknown_prefix():
     assert query.validate_arxiv_query("foo:bar AND cat:cs.CV") is None
 
 
+def test_validate_rejects_unprefixed_query():
+    assert query.validate_arxiv_query("find papers about transformers") is None
+    assert query.validate_arxiv_query('"diffusion model"') is None
+
+
 def test_validate_rejects_unbalanced_quotes():
     assert query.validate_arxiv_query('all:"unterminated') is None
 

@@ -34,6 +34,16 @@ def test_settings_put_rejects_unknown_key(client):
     assert detail
 
 
+def test_settings_put_malformed_json_returns_400(client):
+    res = client.put(
+        "/api/settings",
+        content=b"not json",
+        headers={"content-type": "application/json"},
+    )
+    assert res.status_code == 400
+    assert res.json()["detail"]
+
+
 def test_settings_put_and_get(client):
     res = client.put("/api/settings", json={"target_min": 25})
     assert res.status_code == 200

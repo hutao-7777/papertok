@@ -423,3 +423,51 @@ class TestSearch:
 
         _, kwargs = mock_client.get.call_args
         assert kwargs["params"]["max_results"] == 100
+
+
+@pytest.mark.asyncio
+async def test_search_http_error_raises_provider_error(monkeypatch):
+    import httpx
+
+    from app.errors import ProviderError
+
+    provider = make_provider()
+
+    async def _noop_throttle():
+        return None
+
+    async def _fail_get(self, url, params=None):
+        response = httpx.Response(503, request=httpx.Request("GET", url))
+        response.raise_for_status()
+        return response
+
+    monkeypatch.setattr(provider, "_throttle", _noop_throttle)
+    monkeypatch.setattr(httpx.AsyncClient, "get", _fail_get)
+
+    with pytest.raises(ProviderError) as exc_info:
+        await provider.search("all:foo")
+
+    assert "503" in exc_info.value.message
+
+
+@pytest.mark.asyncio
+async def test_search_network_error_raises_provider_error(monkeypatch):
+    import httpx
+
+    from app.errors import ProviderError
+
+    provider = make_provider()
+
+    async def _noop_throttle():
+        return None
+
+    async def _fail_get(self, url, params=None):
+        raise httpx.ConnectError("connection refused", request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(provider, "_throttle", _noop_throttle)
+    monkeypatch.setattr(httpx.AsyncClient, "get", _fail_get)
+
+    with pytest.raises(ProviderError) as exc_info:
+        await provider.search("all:foo")
+
+    assert "connection refused" in exc_info.value.message

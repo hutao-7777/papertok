@@ -37,17 +37,17 @@ class RecommendService:
 
     async def recommend(self, limit: int = 20, save_log: bool = False) -> list[dict]:
         profile = await self.profile_repo.get()
+        excluded = await self._excluded_ids()
         if profile.get("total_interactions", 0) < 10:
-            recs = await self._cold_start(limit)
+            recs = await self._cold_start(limit, excluded)
         else:
             content_n = int(limit * 0.6)
             collab_n = int(limit * 0.3)
             explore_n = limit - content_n - collab_n
-            excluded = await self._excluded_ids()
             recs = self._interleave(
                 await self._content_recommend(profile, content_n, excluded),
                 await self._collaborative_filter(profile, collab_n, excluded),
-                await self._explore_diverse(profile, explore_n),
+                await self._explore_diverse(profile, explore_n, excluded),
             )
         recs = self._dedupe(recs)
         if save_log and recs:
@@ -65,18 +65,25 @@ class RecommendService:
 
     # ── Cold start ───────────────────────────────────────────────────────
 
-    async def _cold_start(self, limit: int) -> list[dict]:
+    async def _cold_start(
+        self, limit: int, excluded: set[str] | None = None
+    ) -> list[dict]:
+        if excluded is None:
+            excluded = await self._excluded_ids()
         papers = await self.papers.get_random_scored(limit * 2)
         if papers:
-            return [
+            recs = [
                 {
                     "paper": p,
                     "reason": "精选高含金量论文",
                     "strategy": "cold_start",
                     "score": p.get("quality_score") or 0.0,
                 }
-                for p in papers[:limit]
-            ]
+                for p in papers
+                if p.get("arxiv_id") not in excluded
+            ][:limit]
+            if recs:
+                return recs
         # No scored cache yet → fetch fresh arXiv preprints from subscribed
         # (or default) categories so the feed is never empty.
         try:
@@ -91,6 +98,8 @@ class RecommendService:
         recs: list[dict] = []
         for paper in result.hits[:limit]:
             d = paper.to_dict()
+            if d.get("arxiv_id") in excluded:
+                continue
             try:
                 await self.papers.save_metadata(d)
             except Exception:
@@ -203,13 +212,19 @@ class RecommendService:
                     return recs[:n]
         return recs[:n]
 
-    async def _explore_diverse(self, profile: dict, n: int) -> list[dict]:
+    async def _explore_diverse(
+        self, profile: dict, n: int, excluded: set[str] | None = None
+    ) -> list[dict]:
         if n <= 0:
             return []
+        if excluded is None:
+            excluded = await self._excluded_ids()
         papers = await self.papers.get_random_scored(n * 2)
         top_cats = set(profile.get("top_categories", {}))
         recs: list[dict] = []
         for p in papers:
+            if p.get("arxiv_id") in excluded:
+                continue
             if p.get("primary_category") in top_cats and len(papers) > n:
                 continue
             recs.append(

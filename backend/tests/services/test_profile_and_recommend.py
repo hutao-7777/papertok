@@ -149,3 +149,48 @@ async def test_content_score_rewards_keyword_hits(repos):
     # and truncation happens AFTER scoring, so n=1 keeps the keyword hit
     top_one = await svc._content_recommend(profile, 1)
     assert [r["paper"]["arxiv_id"] for r in top_one] == ["a1"]
+
+
+async def test_cold_start_scored_cache_excludes_liked_papers(repos):
+    cfg = AgentConfig.load(_env={})
+    await repos["papers"].save_metadata(PAPER)   # a1
+    await repos["papers"].save_metadata(PAPER2)  # a2
+    await repos["papers"].update_quality_scores({
+        "a1": {"quality_score": 8.0},
+        "a2": {"quality_score": 7.0},
+    })
+    await repos["prefs"].record("a1", "like", 1.0)
+    provider = FakeProvider(hits=[])
+    svc = RecommendService(cfg, repos["papers"], repos["profile"], repos["prefs"],
+                           repos["subs"], repos["reclog"], provider)
+    recs = await svc.recommend(5)
+    assert [r["paper"]["arxiv_id"] for r in recs] == ["a2"]
+    assert provider.calls == []
+
+
+async def test_cold_start_scored_cache_all_excluded_returns_safely(repos):
+    cfg = AgentConfig.load(_env={})
+    await repos["papers"].save_metadata(PAPER)  # a1
+    await repos["papers"].update_quality_scores({"a1": {"quality_score": 8.0}})
+    await repos["prefs"].record("a1", "like", 1.0)
+    provider = FakeProvider(hits=[])
+    svc = RecommendService(cfg, repos["papers"], repos["profile"], repos["prefs"],
+                           repos["subs"], repos["reclog"], provider)
+    assert await svc.recommend(5) == []
+
+
+async def test_explore_diverse_excludes_liked_and_scored(repos):
+    cfg = AgentConfig.load(_env={})
+    await repos["papers"].save_metadata(PAPER)   # a1
+    await repos["papers"].save_metadata(PAPER2)  # a2
+    await repos["papers"].update_quality_scores({
+        "a1": {"quality_score": 9.0},
+        "a2": {"quality_score": 8.0},
+    })
+    await repos["prefs"].record("a1", "like", 1.0)
+    provider = FakeProvider(hits=[])
+    svc = RecommendService(cfg, repos["papers"], repos["profile"], repos["prefs"],
+                           repos["subs"], repos["reclog"], provider)
+    recs = await svc._explore_diverse({"top_categories": {}}, 5)
+    assert [r["paper"]["arxiv_id"] for r in recs] == ["a2"]
+    assert await svc._explore_diverse({"top_categories": {}}, 5, {"a1", "a2"}) == []

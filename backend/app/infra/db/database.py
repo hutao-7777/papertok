@@ -24,6 +24,10 @@ def migrate_legacy_db(db_path: str) -> None:
     if not target.exists() and legacy.exists():
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(legacy, target)
+        for suffix in ("-wal", "-shm"):
+            sidecar = legacy.with_name(legacy.name + suffix)
+            if sidecar.exists():
+                shutil.copy2(sidecar, target.with_name(target.name + suffix))
 
 
 async def _table_exists(conn: aiosqlite.Connection, name: str) -> bool:

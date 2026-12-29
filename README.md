@@ -106,7 +106,7 @@ PaperAgent 至少需要一个 DeepSeek API Key。默认使用 DeepSeek 作为 LL
 DEEPSEEK_API_KEY=your-deepseek-api-key
 ```
 
-切换到其他 OpenAI-compatible 服务商（如 OpenAI、硅基流动等），修改 `LLM_BASE_URL` 和 `LLM_MODEL` 环境变量，并在代码中切换 `llm_provider` 即可。项目通过统一的 LLM 抽象层支持 DeepSeek / OpenAI / Anthropic 三种协议。
+切换到其他 OpenAI-compatible 服务商（如 OpenAI、硅基流动等），修改 `LLM_BASE_URL` 和 `LLM_MODEL` 环境变量即可。当前仅实现 OpenAI-compatible 协议；多协议服务商选择（`llm_provider`）尚未实现。
 
 ## 功能
 
@@ -146,7 +146,7 @@ SSE 流式搜索过程中，前端会实时展示 Agent 的 6 步执行状态，
 5. **Multi-Lane Fusion** — 综合多组检索式结果，RRF 去重融合候选池。
 6. **Quality Scoring** — LLM 对候选论文逐篇评分（创新性/严谨度/影响力），输出排序结果。
 
-在进入 LLM 打分前，系统会通过 RRF 融合多路召回结果并去重。候选池较大时，LLM 排序自动分批并发执行，默认批大小为 25、并发为 3。若某个批次失败，会按 3 → 2 → 1 降低并发重试；所有批次都失败时回退到本地预排序，不会使整次检索失败。
+在进入 LLM 打分前，系统会通过 RRF 融合多路召回结果并去重。候选池较大时，LLM 评分自动分批并发执行，默认批大小为 25、并发为 3。若某个批次失败，该批论文不参与评分并排在已评分论文之后，不会使整次检索失败。
 
 推荐引擎的工作流程：
 
@@ -183,7 +183,7 @@ paperagent/
 |---|------|
 | 后端 | Python 3.11+ / FastAPI / SQLite |
 | 前端 | React 19 / TypeScript / Tailwind CSS 3 |
-| LLM | DeepSeek（可切换 OpenAI / Anthropic） |
+| LLM | DeepSeek（OpenAI-compatible 协议） |
 | 部署 | Docker Compose |
 
 ## 环境变量
@@ -219,8 +219,6 @@ paperagent/
 | `QUALITY_TOP_N` | `50` | LLM 含金量评分候选数 |
 | `QUALITY_BATCH_SIZE` | `25` | LLM 评分批大小 |
 | `QUALITY_CONCURRENCY` | `3` | LLM 评分并发数 |
-| `RECOMMEND_COLD_START_COUNT` | `10` | 冷启动推荐数量 |
-| `RECOMMEND_DAILY_COUNT` | `20` | 每日推荐数量 |
 | `PAPER_CACHE_MAX` | `10000` | 论文缓存上限 |
 | `QUALITY_CACHE_DAYS` | `90` | 含金量评分缓存天数 |
 
@@ -234,16 +232,15 @@ paperagent/
 
 ## LLM 服务商
 
-PaperAgent 通过统一 LLM 抽象层支持 OpenAI-compatible 和 Anthropic Messages 协议。默认使用 DeepSeek。
+PaperAgent 当前仅支持 OpenAI-compatible Chat Completions 协议，默认使用 DeepSeek。`llm_provider` 字段尚未实现多协议服务商选择，所有请求均由 OpenAI-compatible 客户端发出。
 
 | Provider | 协议 | 默认模型 |
 | --- | --- | --- |
 | DeepSeek | OpenAI Chat | `deepseek-v4-flash` |
 | OpenAI | OpenAI Chat | `gpt-4o` |
-| Anthropic | Anthropic Messages | `claude-sonnet-4-6` |
 | Custom | OpenAI Chat | 用户自行填写 |
 
-切换到其他服务商只需在代码中修改 `llm_provider` 并配置对应的 `LLM_BASE_URL` 和 `LLM_MODEL`。
+切换到其他 OpenAI-compatible 服务商只需配置对应的 `LLM_BASE_URL` 和 `LLM_MODEL`。
 
 ## API 获取方式
 
@@ -254,17 +251,10 @@ PaperAgent 通过统一 LLM 抽象层支持 OpenAI-compatible 和 Anthropic Mess
 3. 创建并复制 API Key。
 4. 在 `.env` 中填写 `DEEPSEEK_API_KEY`，或在 Web UI 设置页中填写。
 
-### OpenAI（可选切换）
+### OpenAI-compatible 服务商（可选）
 
-1. 打开 [OpenAI Platform](https://platform.openai.com/) 并注册账号。
-2. 进入 API Keys 页面创建 Key。
-3. 将 `llm_provider` 切换为 `openai`，配置 `LLM_BASE_URL` 和 `LLM_API_KEY`。
-
-### Anthropic（可选切换）
-
-1. 打开 [Anthropic Console](https://console.anthropic.com/) 并注册账号。
-2. 进入 API Keys 页面创建 Key。
-3. 将 `llm_provider` 切换为 `anthropic`，配置 `LLM_API_KEY`。
+1. 打开服务商平台并注册账号，创建 API Key。
+2. 配置 `LLM_BASE_URL`、`LLM_MODEL` 和 `LLM_API_KEY`。当前不支持通过 `llm_provider` 切换协议。
 
 ## 项目状态
 

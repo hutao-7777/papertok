@@ -37,9 +37,11 @@ def validate_arxiv_query(query: str) -> str | None:
     if _EDGE_OP_RE.search(q):
         return None
     unquoted = _QUOTED_RE.sub(" ", q)
-    for m in _PREFIX_RE.finditer(unquoted):
-        if m.group(1).lower() not in ALLOWED_PREFIXES:
-            return None
+    prefixes = [m.group(1).lower() for m in _PREFIX_RE.finditer(unquoted)]
+    if not prefixes:
+        return None
+    if any(p not in ALLOWED_PREFIXES for p in prefixes):
+        return None
     return q
 
 
