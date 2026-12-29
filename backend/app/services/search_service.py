@@ -97,10 +97,7 @@ class SearchService:
         fusion_scores = [s for _, s in pairs]
         await emit(events.log_event(f"融合完成，候选 {len(entries)} 篇"))
 
-        # Attach cached quality fields so ScoringService can reuse fresh scores
-        # instead of invoking the LLM again, and ensure rows exist before
-        # scoring persists quality columns against them.
-        await self._merge_cached_quality(entries)
+        # Ensure rows exist before scoring persists quality columns against them.
         for entry in entries:
             try:
                 await self.papers.save_metadata(entry)
@@ -111,6 +108,19 @@ class SearchService:
         scores: dict[str, dict] = {}
         if self.config.quality_scoring_enabled and entries:
             await emit(events.stage_event("scoring", "processing"))
+            # Give ScoringService the cached fields so it can apply its own TTL
+            # freshness check and reuse fresh scores without calling the LLM.
+            try:
+                cached = await self.papers.get_many(
+                    [e.get("arxiv_id", "") for e in entries if e.get("arxiv_id")]
+                )
+            except Exception:
+                cached = {}
+            for entry in entries:
+                record = cached.get(entry.get("arxiv_id", ""))
+                if record:
+                    for key in QUALITY_KEYS:
+                        entry[key] = record.get(key)
             scores = await self.scoring.score(question, entries, emit)
             await emit(events.stage_event("scoring", "complete"))
 
@@ -118,6 +128,10 @@ class SearchService:
         ranked: list[dict] = []
         for entry, fscore in zip(entries, fusion_scores):
             entry["fusion_score"] = fscore
+            # Drop any cached quality fields: only fresh scores returned by
+            # ScoringService are merged, so stale/unscored entries have none.
+            for key in QUALITY_KEYS:
+                entry.pop(key, None)
             q = scores.get(entry.get("arxiv_id", ""))
             if q:
                 entry.update(q)
@@ -134,11 +148,6 @@ class SearchService:
             entry["rank"] = i
 
         # 8. persistence — metadata ONLY (never touches quality columns)
-        for entry in ranked:
-            try:
-                await self.papers.save_metadata(entry)
-            except Exception:
-                pass
         try:
             await self.search_repo.save_search(
                 question, "arxiv", final_query, len(ranked), len(history),
@@ -197,21 +206,6 @@ class SearchService:
     # ------------------------------------------------------------------
     # Pipeline steps
     # ------------------------------------------------------------------
-
-    async def _merge_cached_quality(self, entries: list[dict]) -> None:
-        ids = [e.get("arxiv_id", "") for e in entries if e.get("arxiv_id")]
-        if not ids:
-            return
-        try:
-            cached = await self.papers.get_many(ids)
-        except Exception:
-            return
-        for entry in entries:
-            record = cached.get(entry.get("arxiv_id", ""))
-            if not record or record.get("quality_score") is None:
-                continue
-            for key in QUALITY_KEYS:
-                entry[key] = record.get(key)
 
     async def _analyze_intent(self, question: str) -> dict:
         default = {"keywords_en": [], "categories": [], "summary": question}
@@ -299,7 +293,7 @@ class SearchService:
                     SYSTEM_ARXIV_QUERY_NARROW, question, intent, query, feedback
                 )
                 next_action = "narrow"
-            if not new_query:
+            if not new_query or new_query == query:
                 break
             query, action = new_query, next_action
 
