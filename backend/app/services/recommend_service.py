@@ -43,9 +43,10 @@ class RecommendService:
             content_n = int(limit * 0.6)
             collab_n = int(limit * 0.3)
             explore_n = limit - content_n - collab_n
+            excluded = await self._excluded_ids()
             recs = self._interleave(
-                await self._content_recommend(profile, content_n),
-                await self._collaborative_filter(profile, collab_n),
+                await self._content_recommend(profile, content_n, excluded),
+                await self._collaborative_filter(profile, collab_n, excluded),
                 await self._explore_diverse(profile, explore_n),
             )
         recs = self._dedupe(recs)
@@ -137,15 +138,19 @@ class RecommendService:
             )
         return excluded
 
-    async def _content_recommend(self, profile: dict, n: int) -> list[dict]:
+    async def _content_recommend(
+        self, profile: dict, n: int, excluded: set[str] | None = None
+    ) -> list[dict]:
         top_categories = profile.get("top_categories", {})
         num_cats = min(3, len(top_categories))
         if num_cats == 0 or n <= 0:
             return []
+        if excluded is None:
+            excluded = await self._excluded_ids()
         per_cat = max(5, n // num_cats)
-        excluded = await self._excluded_ids()
         top_keywords = {kw for kw in (profile.get("top_keywords") or []) if kw}
-        recs: list[dict] = []
+        candidates: list[dict] = []
+        seen: set[str] = set()
         for cat, weight in sorted(top_categories.items(), key=lambda kv: -kv[1])[:3]:
             try:
                 papers = await self.papers.get_by_category(cat, per_cat * 2)
@@ -153,14 +158,16 @@ class RecommendService:
                 logger.exception("category lookup failed for %s", cat)
                 continue
             for p in papers:
-                if p["arxiv_id"] in excluded:
+                aid = p["arxiv_id"]
+                if aid in excluded or aid in seen:
                     continue
+                seen.add(aid)
                 # Keyword-hit bonus: count distinct profile keywords present in
                 # title+abstract, scaled to a bounded +1.0 at 3+ hits.
                 text = f"{p.get('title', '')} {p.get('abstract', '')}"
                 hits = len(top_keywords & set(tokenize_keywords(text)))
                 bonus = min(1.0, hits / 3.0)
-                recs.append(
+                candidates.append(
                     {
                         "paper": p,
                         "reason": f"基于你感兴趣的 {cat} 领域",
@@ -168,14 +175,16 @@ class RecommendService:
                         "score": weight * (p.get("quality_score") or 5.0) / 10.0 + bonus,
                     }
                 )
-                if len(recs) >= n:
-                    return recs[:n]
-        return recs[:n]
+        candidates.sort(key=lambda r: r["score"], reverse=True)
+        return candidates[:n]
 
-    async def _collaborative_filter(self, profile: dict, n: int) -> list[dict]:
+    async def _collaborative_filter(
+        self, profile: dict, n: int, excluded: set[str] | None = None
+    ) -> list[dict]:
         if n <= 0:
             return []
-        excluded = await self._excluded_ids()
+        if excluded is None:
+            excluded = await self._excluded_ids()
         recs: list[dict] = []
         for cat in profile.get("top_categories", {}):
             papers = await self.papers.get_by_category(cat, 10)

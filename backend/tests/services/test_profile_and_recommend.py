@@ -131,6 +131,9 @@ async def test_content_score_rewards_keyword_hits(repos):
     cfg = AgentConfig.load(_env={})
     await repos["papers"].save_metadata(PAPER)   # a1: contains "quantum"
     await repos["papers"].save_metadata(PAPER4)  # a4: no profile keyword
+    # a4 has the higher quality score, so the repository returns it FIRST
+    # (ORDER BY quality_score DESC); the keyword bonus must outrank it.
+    await repos["papers"].update_quality_scores({"a4": {"quality_score": 6.0}})
     provider = FakeProvider(hits=[])
     svc = RecommendService(cfg, repos["papers"], repos["profile"], repos["prefs"],
                            repos["subs"], repos["reclog"], provider)
@@ -141,3 +144,8 @@ async def test_content_score_rewards_keyword_hits(repos):
     assert isinstance(scores["a1"], float)
     assert isinstance(scores["a4"], float)
     assert scores["a1"] > scores["a4"]
+    # ranking, not just the reported score: the keyword-hit paper comes first
+    assert recs[0]["paper"]["arxiv_id"] == "a1"
+    # and truncation happens AFTER scoring, so n=1 keeps the keyword hit
+    top_one = await svc._content_recommend(profile, 1)
+    assert [r["paper"]["arxiv_id"] for r in top_one] == ["a1"]
