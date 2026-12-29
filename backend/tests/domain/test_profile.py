@@ -48,6 +48,27 @@ def test_build_profile_data_dislike_subtracts():
     assert data["total_interactions"] == 1
 
 
+def test_build_profile_data_zero_value_has_zero_weight():
+    now = datetime.now(timezone.utc)
+    events = [{"arxiv_id": "1", "event_type": "like", "value": 0, "created_at": now.isoformat()}]
+    data = build_profile_data(events, {"1": _paper(["cs.CL"])}, now=now)
+    assert data["top_categories"] == {}
+    assert data["top_keywords"] == []
+    assert data["preferred_years"] == []
+
+
+def test_build_profile_data_ignores_non_numeric_value():
+    now = datetime.now(timezone.utc)
+    events = [
+        {"arxiv_id": "1", "event_type": "like", "value": "bad", "created_at": now.isoformat()},
+        {"arxiv_id": "1", "event_type": "like", "value": 1.0, "created_at": now.isoformat()},
+    ]
+    data = build_profile_data(events, {"1": _paper(["cs.CL"])}, now=now)
+    assert list(data["top_categories"].keys()) == ["cs.CL"]
+    assert abs(data["top_categories"]["cs.CL"] - 1.0) < 1e-6
+    assert data["total_interactions"] == 2
+
+
 def test_build_profile_data_empty_and_missing_papers():
     data = build_profile_data([], {})
     assert data["top_categories"] == {}

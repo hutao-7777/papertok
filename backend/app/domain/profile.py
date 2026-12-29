@@ -74,7 +74,11 @@ def _age_days(created_at: str, now: datetime) -> float:
 def build_profile_data(
     events: list[dict], papers: dict[str, dict], now: datetime | None = None
 ) -> dict:
-    """Aggregate preference events into profile fields."""
+    """Aggregate preference events into profile fields.
+
+    An event's ``value`` defaults to 1.0 when absent/``None``; a non-numeric
+    value is ignored (the event is skipped) rather than aborting the build.
+    """
     if now is None:
         now = datetime.now(timezone.utc)
 
@@ -85,9 +89,17 @@ def build_profile_data(
     quality_weight_total = 0.0
 
     for ev in events:
+        raw_value = ev.get("value")
+        if raw_value is None:
+            value = 1.0
+        else:
+            try:
+                value = float(raw_value)
+            except (TypeError, ValueError):
+                continue
         w = compute_weight(
             str(ev.get("event_type", "")),
-            float(ev.get("value") or 1.0),
+            value,
             _age_days(str(ev.get("created_at", "")), now),
         )
         if w == 0:

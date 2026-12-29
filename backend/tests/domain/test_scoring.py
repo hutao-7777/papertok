@@ -18,6 +18,22 @@ def test_parse_scores_clamps_and_skips_invalid():
     assert "" not in out
 
 
+def test_parse_scores_trailing_second_bracketed_block():
+    raw = ('[{"arxiv_id": "2301.00001", "quality_score": 8, "reasoning": "good"}]'
+           '\n[1]')
+    out = parse_scores(raw)
+    assert out["2301.00001"].quality_score == 8.0
+    assert out["2301.00001"].reasoning == "good"
+
+
+def test_parse_scores_two_arrays_returns_first():
+    raw = ('[{"arxiv_id": "a", "quality_score": 7}]\n'
+           '[{"arxiv_id": "b", "quality_score": 3}]')
+    out = parse_scores(raw)
+    assert out["a"].quality_score == 7.0
+    assert "b" not in out
+
+
 def test_parse_scores_garbage_returns_empty():
     assert parse_scores("no json here") == {}
     assert parse_scores("[not json") == {}

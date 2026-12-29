@@ -59,16 +59,40 @@ def _clamp_score(value: Any) -> float | None:
     return max(0.0, min(10.0, v))
 
 
+def _extract_json_array(raw: str) -> list | None:
+    """Return the first decodable non-empty JSON array of objects in ``raw``."""
+    decoder = json.JSONDecoder()
+    length = len(raw)
+    idx = 0
+    while True:
+        start = raw.find("[", idx)
+        if start == -1:
+            return None
+        lookahead = start + 1
+        while lookahead < length and raw[lookahead] in " \t\r\n":
+            lookahead += 1
+        if lookahead < length and raw[lookahead] == "{":
+            try:
+                parsed, _ = decoder.raw_decode(raw, start)
+            except json.JSONDecodeError:
+                parsed = None
+            if isinstance(parsed, list) and parsed:
+                return parsed
+        idx = start + 1
+
+
 def parse_scores(raw: str) -> dict[str, QualityScore]:
     """Parse the LLM's JSON array response into ``{arxiv_id: QualityScore}``."""
     out: dict[str, QualityScore] = {}
-    match = re.search(r"\[\s*\{.*\}\s*\]", raw, re.DOTALL)
-    if not match:
-        return out
-    try:
-        parsed = json.loads(match.group(0))
-    except json.JSONDecodeError:
-        return out
+    parsed = _extract_json_array(raw)
+    if parsed is None:
+        match = re.search(r"\[\s*\{.*\}\s*\]", raw, re.DOTALL)
+        if not match:
+            return out
+        try:
+            parsed = json.loads(match.group(0))
+        except json.JSONDecodeError:
+            return out
     if not isinstance(parsed, list):
         return out
     for entry in parsed:
