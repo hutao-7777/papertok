@@ -93,3 +93,32 @@ def test_clear_preferences(client):
     assert res.status_code == 200
     assert res.json()["deleted"] == 1
     assert client.get("/api/stats").json()["total_likes"] == 0
+
+
+def test_translate_titles_llm_error_maps_to_502(client):
+    from app.infra.llm.base import LLMError
+
+    services = client.app.state.services
+
+    async def boom(titles):
+        raise LLMError("upstream down")
+
+    services.search.translate_titles = boom
+    res = client.post(
+        "/api/search/translate-titles",
+        json={"titles": [{"arxiv_id": "a1", "title": "T"}]},
+    )
+    assert res.status_code == 502
+    assert res.json()["detail"]
+
+
+def test_preference_survives_profile_rebuild_failure(client):
+    services = client.app.state.services
+
+    async def boom():
+        raise RuntimeError("rebuild exploded")
+
+    services.profile.rebuild = boom
+    res = client.post("/api/papers/a1/preference", json={"event_type": "like"})
+    assert res.status_code == 200
+    assert res.json()["ok"] is True

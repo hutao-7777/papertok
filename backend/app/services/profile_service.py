@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import logging
+
 from ..domain.profile import build_profile_data
 from ..infra.db.repositories import PapersRepo, PreferencesRepo, ProfileRepo
+
+logger = logging.getLogger(__name__)
 
 
 class ProfileService:
@@ -28,7 +32,11 @@ class ProfileService:
         duration_ms: int | None = None,
     ) -> None:
         await self.preferences.record(arxiv_id, event_type, value, duration_ms)
-        await self.rebuild()
+        try:
+            await self.rebuild()
+        except Exception:
+            # The event is already recorded; a rebuild failure must not fail the request.
+            logger.exception("profile rebuild failed for %s", arxiv_id)
 
     async def clear(self) -> int:
         deleted = await self.preferences.clear_all()

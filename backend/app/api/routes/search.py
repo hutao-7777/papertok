@@ -1,13 +1,11 @@
 """Search routes: /api/search*"""
 
-import asyncio
-import json
-
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import StreamingResponse
 
-from ...errors import InvalidInputError, NotFoundError
+from ...errors import InvalidInputError, NotFoundError, ProviderError
 from ...events import Emitter
+from ...infra.llm.base import LLMError
 from ..deps import get_services
 from ..schemas import (
     QualityScoreRequest,
@@ -82,11 +80,7 @@ async def quality_score(req: QualityScoreRequest, request: Request):
         key=lambda x: (x.get("quality_score") is not None, x.get("quality_score") or 0.0),
         reverse=True,
     )
-    for paper in ranked:
-        try:
-            await services.papers.save_metadata(paper)
-        except Exception:
-            pass
+    # ScoringService.rescore already persisted the scores via update_quality_scores.
     return {"ranked": ranked, "total": len(ranked)}
 
 
@@ -101,5 +95,8 @@ async def translate_titles(req: TranslateTitlesRequest, request: Request):
     services = get_services(request)
     try:
         return await services.search.translate_titles(req.titles)
+    except (LLMError, ProviderError):
+        # Upstream LLM/provider failures must surface as 502, not 400.
+        raise
     except Exception as exc:
         raise InvalidInputError(f"翻译失败: {exc}") from exc

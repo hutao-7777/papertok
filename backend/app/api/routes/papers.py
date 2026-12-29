@@ -35,7 +35,7 @@ async def get_similar_papers(arxiv_id: str, request: Request):
         raise NotFoundError("论文未找到")
     category = paper.get("primary_category", "")
     similar = [
-        p for p in await services.papers.get_by_category(category, 6)
+        p for p in await services.papers.get_by_category(category, 7)
         if p.get("arxiv_id") != arxiv_id
     ][:5]
     return {"similar": similar}
