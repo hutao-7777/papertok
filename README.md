@@ -29,9 +29,10 @@
 <p align="center">
   <a href="https://www.python.org/"><img alt="Python" src="https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white"></a>
   <a href="https://fastapi.tiangolo.com/"><img alt="FastAPI" src="https://img.shields.io/badge/FastAPI-0.139-009688?logo=fastapi&logoColor=white"></a>
-  <a href="https://react.dev/"><img alt="React" src="https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=white"></a>
+  <a href="https://react.dev/"><img alt="React" src="https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=white"></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/License-Apache%202.0-blue.svg"></a>
   <a href="#项目状态"><img alt="Status" src="https://img.shields.io/badge/status-alpha-orange"></a>
+  <a href="#项目状态"><img alt="Version" src="https://img.shields.io/badge/version-0.2.0-blue"></a>
 </p>
 
 <p align="center">
@@ -40,7 +41,7 @@
 
 ## 为什么需要 PaperAgent
 
-文献检索的难点在于判断检索是否完整、结果是否高质量，尤其是在跨学科术语、同义词和 arXiv 海量预印本并存时。PaperAgent 把自然语言研究意图转成可执行、可观察的 6 步检索流程，用 LLM 对每篇论文打分并给出评分理由，让每一步都有迹可循。
+文献检索的难点在于判断检索是否完整、结果是否高质量，尤其是在跨学科术语、同义词和 arXiv 海量预印本并存时。PaperAgent 默认走完整的 Agent 检索流水线（LLM 意图分析 → 生成 arXiv 检索式 → 迭代校准 → 多路召回 + RRF 融合 → LLM 评分排序），对每篇论文打分并给出评分理由，让每一步都有迹可循。
 
 PaperAgent 专注于第一轮候选文献发现和含金量评估，帮助研究者把检索过程、候选集和排序依据整理成可复查的数据。在此基础上，系统还会持续学习你的阅读偏好，从每日 arXiv 新论文中自动推送你可能感兴趣的内容。
 
@@ -50,7 +51,7 @@ PaperAgent 专注于第一轮候选文献发现和含金量评估，帮助研究
 - **自动校准检索式**：根据命中数量自适应放宽或收窄查询，默认最多 5 轮迭代调整（可配置），直到命中数落在目标范围内。
 - **多路召回与融合**：综合多组检索式独立查询，通过 RRF (Reciprocal Rank Fusion) 去重融合候选池。
 - **LLM 含金量评分**：DeepSeek 对候选论文按创新性、严谨度、影响力三维度打分，并给出简短评分理由。
-- **SSE 流式进度**：6 步 Agent 搜索循环通过 Server-Sent Events 实时推送进度，前端可观测每一步的状态与日志。
+- **SSE 流式进度**：完整 Agent 检索流水线通过 Server-Sent Events 实时推送进度，前端可观测每一步的状态与日志。
 - **智能推荐**：基于显式反馈（收藏/跳过）和隐式行为追踪（浏览时长、滚动深度），结合内容推荐与协同过滤，每日从 arXiv 新论文中推送个性化推荐。
 - **关键词订阅追踪**：按研究领域关键词创建订阅，后台定时调度自动检索 arXiv 最新论文并通知。
 - **结构化导出**：支持 BibTeX / CSV / JSON 三种格式导出文献列表。
@@ -159,14 +160,13 @@ SSE 流式搜索过程中，前端会实时展示 Agent 的 6 步执行状态，
 ```
 paperagent/
 ├── backend/app/
-│   ├── llm/                LLM 抽象层（DeepSeek chat + stream + 重试）
-│   ├── sources/            arXiv 数据源（XML 解析 + 节流 + 规范化）
-│   ├── agent/              搜索 Agent 6-step 循环 + RRF 融合 + AI 评分
-│   ├── recommender/        推荐引擎（内容推荐 + 协同过滤 + 探索）
-│   ├── db/                 SQLite 7 表 + ChromaDB 向量
-│   ├── routes/             8 组 API 端点 + SSE 流式搜索 + 聊天
-│   ├── subscription/       订阅追踪 + 定时调度
-│   └── export/             BibTeX / CSV / JSON 导出
+│   ├── api/                薄路由层（8 组端点）+ SSE 封装 + 请求 schema
+│   ├── services/           业务服务（检索流水线 / 评分 / 画像 / 推荐 / 订阅 / 聊天 / 导出 / 设置）
+│   │   └── container.py    AppServices 容器：依赖装配与热重配置
+│   ├── domain/             纯逻辑（模型 · 检索式校验 · RRF 融合 · 评分解码 · 画像权重 · 导出格式化）
+│   ├── infra/              基础设施（SQLite 迁移/repo · LLM 客户端 · arXiv 数据源）
+│   ├── config.py           多源配置加载（环境变量 > SQLite > 默认值）
+│   └── main.py             create_app 工厂 + 中间件 + 生命周期
 ├── frontend/src/
 │   ├── pages/              首页 / 搜索 / 论文详情 / 设置 / 订阅
 │   ├── components/         布局 / 搜索栏 / 论文卡片 / 含金量印章 / 筛选
@@ -181,8 +181,8 @@ paperagent/
 
 | 层 | 技术 |
 |---|------|
-| 后端 | Python 3.11+ / FastAPI / SQLite / ChromaDB |
-| 前端 | React 18 / TypeScript / Tailwind CSS 3 |
+| 后端 | Python 3.11+ / FastAPI / SQLite |
+| 前端 | React 19 / TypeScript / Tailwind CSS 3 |
 | LLM | DeepSeek（可切换 OpenAI / Anthropic） |
 | 部署 | Docker Compose |
 
@@ -206,12 +206,13 @@ paperagent/
 | `TARGET_MAX` | `200` | 目标结果数量上限 |
 | `MAX_ITERATIONS` | `5` | 查询调整最大轮数 |
 
+> `VITE_API_URL`（默认 `http://localhost:8000`）只在前端构建时注入，见 `frontend/.env.example`。
+
 ### 高级配置
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `DB_PATH` | `./data/paperagent.db` | SQLite 数据库路径 |
-| `CHROMA_PATH` | `./data/chroma` | ChromaDB 向量数据库路径 |
+| `DB_PATH` | `<repo>/data/paperagent.db` | SQLite 数据库路径（旧库 `backend/data/paperagent.db` 会自动复制） |
 | `LLM_TIMEOUT_SECONDS` | `180` | LLM 单次请求超时 |
 | `LLM_MAX_RETRIES` | `3` | LLM 请求最大重试次数 |
 | `RETRIEVAL_LANE_LIMIT` | `100` | 每路召回候选数量上限 |
@@ -267,7 +268,7 @@ PaperAgent 通过统一 LLM 抽象层支持 OpenAI-compatible 和 Anthropic Mess
 
 ## 项目状态
 
-PaperAgent 当前处于 alpha 阶段。arXiv 搜索、6-step Agent 循环、LLM 含金量评分、个性化推荐、关键词订阅追踪、BibTeX/CSV/JSON 导出、SSE 流式进度推送和水墨画风 Web UI 均已可用于日常文献检索与候选集整理。
+PaperAgent 当前处于 alpha 阶段（v0.2.0，后端已重构为 `api → services → domain` + `infra` 四层）。arXiv 搜索、完整 Agent 检索流水线、LLM 含金量评分、个性化推荐、关键词订阅追踪、BibTeX/CSV/JSON 导出、SSE 流式进度推送和水墨画风 Web UI 均已可用于日常文献检索与候选集整理。
 
 欢迎贡献：
 
