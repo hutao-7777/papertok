@@ -101,8 +101,8 @@ class SearchService:
         for entry in entries:
             try:
                 await self.papers.save_metadata(entry)
-            except Exception:
-                pass
+            except Exception as exc:
+                await emit(events.log_event(f"缓存论文失败: {exc}"))
 
         # 6. quality scoring (default on)
         scores: dict[str, dict] = {}
@@ -114,7 +114,8 @@ class SearchService:
                 cached = await self.papers.get_many(
                     [e.get("arxiv_id", "") for e in entries if e.get("arxiv_id")]
                 )
-            except Exception:
+            except Exception as exc:
+                await emit(events.log_event(f"读取缓存论文失败: {exc}"))
                 cached = {}
             for entry in entries:
                 record = cached.get(entry.get("arxiv_id", ""))
@@ -147,7 +148,7 @@ class SearchService:
         for i, entry in enumerate(ranked, start=1):
             entry["rank"] = i
 
-        # 8. persistence — metadata ONLY (never touches quality columns)
+        # 8. persistence — save search history + prune paper cache
         try:
             await self.search_repo.save_search(
                 question, "arxiv", final_query, len(ranked), len(history),

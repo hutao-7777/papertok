@@ -142,6 +142,17 @@ async def test_calibration_stops_when_query_unchanged(repos):
     assert out["final_query"] == 'ti:"diffusion model" AND cat:cs.CV'
 
 
+async def test_llm_failure_stops_calibration(repos):
+    papers, search_repo = repos
+    cfg = AgentConfig.load(_env={"TARGET_MIN": "20", "TARGET_MAX": "200", "MAX_ITERATIONS": "5"})
+    provider = FakeProvider(totals=[5000], hits=[_rec("a1")])
+    llm = ScriptedLLM([INTENT, QUERY, RuntimeError("down"), "[]"])
+    svc = _svc(cfg, llm, provider, papers, search_repo)
+    out = await svc.run("q")
+    assert len(out["history"]) == 1
+    assert out["final_query"] == 'ti:"diffusion model" AND cat:cs.CV'
+
+
 async def test_best_query_kept_when_no_round_in_range(repos):
     papers, search_repo = repos
     cfg = AgentConfig.load(_env={
