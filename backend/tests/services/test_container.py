@@ -5,7 +5,9 @@ from app.services.container import AppServices
 
 
 @pytest.fixture
-async def services(tmp_path):
+async def services(tmp_path, monkeypatch):
+    # Keep the test hermetic: never copy the developer's real legacy DB.
+    monkeypatch.setattr("app.services.container.migrate_legacy_db", lambda db_path: None)
     cfg = AgentConfig.load(db_path=str(tmp_path / "t.db"), _env={})
     svc = await AppServices.create(cfg)
     yield svc
@@ -36,3 +38,14 @@ async def test_reconfigure_keeps_provider_and_repos(services):
     await services.reconfigure(services.config)
     assert services.provider is provider
     assert services.papers is papers
+
+
+async def test_reconfigure_rebinds_captured_config(services):
+    new_cfg = AgentConfig.load(db_path=services.config.db_path, _env={})
+    await services.reconfigure(new_cfg)
+    assert services.config is new_cfg
+    assert services.settings.config is new_cfg
+    assert services.recommend.config is new_cfg
+    assert services.chat.config is new_cfg
+    assert services.search.config is new_cfg
+    assert services.scoring.config is new_cfg

@@ -72,6 +72,9 @@ class AppServices:
     async def reconfigure(self, config: AgentConfig) -> None:
         """Rebuild LLM-dependent services after credential/model changes."""
         self.config = config
+        # Services that captured the old config object must follow the new one.
+        self.settings.config = config
+        self.recommend.config = config
         self.llm = create_llm_client(config)
         self.scoring = ScoringService(self.llm, config, self.papers)
         self.search = SearchService(
