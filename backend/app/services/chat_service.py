@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 
 from ..config import AgentConfig
@@ -14,6 +15,8 @@ from .scoring_service import ScoringService
 from .search_service import SearchService
 
 MAX_TOOL_ROUNDS = 3
+
+logger = logging.getLogger(__name__)
 
 _TOOL_RE = re.compile(
     r"\[TOOL:([^\]]+)\]\s*(\{(?:[^{}]|\{[^{}]*\})*\})\s*\[/TOOL\]",
@@ -94,6 +97,7 @@ class ChatService:
                         full_text += chunk
                         await emit({"type": "text_delta", "content": chunk})
                 except Exception as exc:
+                    logger.exception("chat LLM stream failed")
                     await emit({"type": "error", "message": f"LLM 调用失败: {exc}"})
                     return
 
@@ -118,6 +122,7 @@ class ChatService:
 
             await emit({"type": "done"})
         except Exception as exc:
+            logger.exception("chat run failed")
             await emit({"type": "error", "message": str(exc)})
 
     async def _execute_tool(self, tool_name: str, args: dict) -> dict:

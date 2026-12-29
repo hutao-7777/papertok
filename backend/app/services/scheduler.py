@@ -40,7 +40,9 @@ class SubscriptionScheduler:
                         await self.papers.save_metadata(paper.to_dict())
                         new_count += 1
                     except Exception:
-                        pass
+                        logger.exception(
+                            "failed to cache paper for subscription %s", sub.get("id")
+                        )
                 await self.subscriptions.mark_run(sub["id"], now)
                 results[str(sub["id"])] = new_count
             except Exception:

@@ -9,7 +9,6 @@ from ..config import AgentConfig
 from ..errors import InvalidInputError
 from ..infra.db.repositories import SettingsRepo
 from ..infra.llm.openai_compat import OpenAICompatClient
-from ..infra.llm.base import LLMError
 
 _ALLOWED_SETTINGS = {
     "llm_api_key", "llm_base_url", "llm_model", "llm_timeout_seconds",
@@ -24,6 +23,13 @@ _CREDENTIAL_KEYS = {
 
 ReconfigureFn = Callable[[AgentConfig], Awaitable[None]]
 
+_BOOL_VALUES = {"true", "false", "1", "0", "yes", "no"}
+
+
+def _is_secret_key(key: str) -> bool:
+    low = key.lower()
+    return "api_key" in low or "token" in low or "secret" in low
+
 
 class SettingsService:
     def __init__(self, config: AgentConfig, repo: SettingsRepo, reconfigure: ReconfigureFn):
@@ -35,7 +41,7 @@ class SettingsService:
         settings = await self.repo.all()
         masked: dict = {}
         for k, v in settings.items():
-            if "api_key" in k.lower() or "token" in k.lower() or "secret" in k.lower():
+            if _is_secret_key(k):
                 masked[k] = "***"
                 masked[f"has_{k}"] = bool(v)
             else:
@@ -54,15 +60,22 @@ class SettingsService:
             raise InvalidInputError(f"不允许的配置项: {sorted(bad_keys)}")
         converted: dict = {}
         for key, value in body.items():
+            raw = str(value)
+            if _is_secret_key(key) and raw in ("", "***"):
+                # The masked sentinel returned by get_masked() means "unchanged".
+                continue
+            if (isinstance(getattr(self.config, key, None), bool)
+                    and raw.strip().lower() not in _BOOL_VALUES):
+                raise InvalidInputError(f"配置值类型错误 ({key}): 期望 true/false")
             try:
-                converted[key] = AgentConfig._convert_value(key, str(value))
+                converted[key] = AgentConfig._convert_value(key, raw)
             except ValueError as exc:
                 raise InvalidInputError(f"配置值类型错误 ({key}): {exc}") from exc
         for key, value in converted.items():
             await self.repo.set(key, str(value))
             if hasattr(self.config, key):
                 setattr(self.config, key, value)
-        if _CREDENTIAL_KEYS & set(body.keys()):
+        if _CREDENTIAL_KEYS & set(converted):
             await self.reconfigure(self.config)
 
     async def test_llm(self, api_key: str = "", base_url: str | None = None,
@@ -81,12 +94,10 @@ class SettingsService:
         test_config = _TestConfig()
         client = OpenAICompatClient(test_config)
         start = time.time()
-        try:
-            response = await client.chat(
-                [{"role": "user", "content": "Hello"}], temperature=0.1
-            )
-        except LLMError:
-            raise
+        # LLMError from client.chat propagates to the caller unchanged.
+        response = await client.chat(
+            [{"role": "user", "content": "Hello"}], temperature=0.1
+        )
         elapsed_ms = int((time.time() - start) * 1000)
         return {
             "ok": True,

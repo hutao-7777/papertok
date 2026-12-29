@@ -97,6 +97,36 @@ async def test_settings_service_masks_and_updates(env):
         await svc.update({"target_min": "abc"})
 
 
+async def test_settings_service_rejects_bad_bool_and_masked_sentinel(env):
+    cfg = AgentConfig.load(_env={"LLM_MODEL": "m1"})
+    calls = []
+
+    async def reconfigure(c):
+        calls.append(c.llm_model)
+
+    svc = SettingsService(cfg, env["settings"], reconfigure)
+    await env["settings"].set("llm_api_key", "sk-secret")
+    cfg.llm_api_key = "sk-secret"
+
+    # A non-boolean value for a bool setting must be rejected, not coerced to False.
+    with pytest.raises(InvalidInputError):
+        await svc.update({"quality_scoring_enabled": "abc"})
+    assert cfg.quality_scoring_enabled is True  # unchanged
+    await svc.update({"quality_scoring_enabled": "false"})
+    assert cfg.quality_scoring_enabled is False
+
+    # The masked sentinel read back from get_masked() means "unchanged".
+    await svc.update({"llm_api_key": "***"})
+    assert await env["settings"].get("llm_api_key") == "sk-secret"
+    assert cfg.llm_api_key == "sk-secret"
+    assert calls == []
+    # A real new key is persisted and triggers reconfiguration.
+    await svc.update({"llm_api_key": "sk-new"})
+    assert await env["settings"].get("llm_api_key") == "sk-new"
+    assert cfg.llm_api_key == "sk-new"
+    assert calls == ["m1"]
+
+
 async def test_chat_service_tool_call_roundtrip(env):
     cfg = AgentConfig.load(_env={})
 
