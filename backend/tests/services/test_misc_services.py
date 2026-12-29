@@ -114,6 +114,9 @@ async def test_settings_service_rejects_bad_bool_and_masked_sentinel(env):
     assert cfg.quality_scoring_enabled is True  # unchanged
     await svc.update({"quality_scoring_enabled": "false"})
     assert cfg.quality_scoring_enabled is False
+    # Surrounding whitespace is normalized, not silently coerced to False.
+    await svc.update({"quality_scoring_enabled": " true "})
+    assert cfg.quality_scoring_enabled is True
 
     # The masked sentinel read back from get_masked() means "unchanged".
     await svc.update({"llm_api_key": "***"})

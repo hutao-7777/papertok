@@ -23,7 +23,7 @@ _CREDENTIAL_KEYS = {
 
 ReconfigureFn = Callable[[AgentConfig], Awaitable[None]]
 
-_BOOL_VALUES = {"true", "false", "1", "0", "yes", "no"}
+_BOOL_VALUES = frozenset({"true", "false", "1", "0", "yes", "no"})
 
 
 def _is_secret_key(key: str) -> bool:
@@ -59,13 +59,13 @@ class SettingsService:
         if bad_keys:
             raise InvalidInputError(f"不允许的配置项: {sorted(bad_keys)}")
         converted: dict = {}
+        field_types = AgentConfig._field_types()
         for key, value in body.items():
-            raw = str(value)
+            raw = str(value).strip()
             if _is_secret_key(key) and raw in ("", "***"):
                 # The masked sentinel returned by get_masked() means "unchanged".
                 continue
-            if (isinstance(getattr(self.config, key, None), bool)
-                    and raw.strip().lower() not in _BOOL_VALUES):
+            if field_types.get(key) is bool and raw.lower() not in _BOOL_VALUES:
                 raise InvalidInputError(f"配置值类型错误 ({key}): 期望 true/false")
             try:
                 converted[key] = AgentConfig._convert_value(key, raw)
