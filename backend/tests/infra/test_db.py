@@ -139,12 +139,84 @@ async def test_reclog_and_stats(db):
 
 
 async def test_migrations_idempotent(tmp_path):
-    d = Database(str(tmp_path / "t.db"))
+    path = str(tmp_path / "t.db")
+    d = Database(path)
     await d.connect()
+    cur = await d.conn.execute("SELECT version FROM schema_migrations")
+    assert [r[0] for r in await cur.fetchall()] == [1]
     await d.close()
-    d2 = Database(str(tmp_path / "t.db"))
+    d2 = Database(path)
     await d2.connect()
+    cur = await d2.conn.execute("SELECT version FROM schema_migrations")
+    assert [r[0] for r in await cur.fetchall()] == [1]
     await d2.close()
+
+
+async def test_legacy_db_gets_v1_stamp_and_preserves_data(tmp_path):
+    import aiosqlite
+
+    from app.infra.db.schema import SCHEMA_V1_SQL
+
+    path = str(tmp_path / "legacy.db")
+    conn = await aiosqlite.connect(path)
+    await conn.executescript(SCHEMA_V1_SQL)
+    await conn.execute(
+        """INSERT INTO paper_cache (arxiv_id, title, authors_json, abstract,
+            year, primary_category, categories_json, raw_json, created_at)
+        VALUES ('legacy-1', 'Old One', '[]', 'A', 2020, 'cs.CL', '[]', '{}',
+            '2020-01-01 00:00:00'),
+               ('legacy-2', 'Old Two', '[]', 'B', 2021, 'cs.AI', '[]', '{}',
+            '2020-01-02 00:00:00')"""
+    )
+    await conn.commit()
+    assert await _table_exists(conn, "schema_migrations") is False
+    await conn.close()
+
+    d = Database(path)
+    await d.connect()
+    cur = await d.conn.execute("SELECT version FROM schema_migrations")
+    assert [r[0] for r in await cur.fetchall()] == [1]
+
+    papers = PapersRepo(d)
+    assert await papers.count() == 2
+    assert (await papers.get("legacy-1"))["title"] == "Old One"
+    assert (await papers.get("legacy-2"))["title"] == "Old Two"
+
+    prof = ProfileRepo(d)
+    p = await prof.get()
+    assert p["id"] == 1
+    await d.close()
+
+
+async def _table_exists(conn, name):
+    cur = await conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)
+    )
+    return (await cur.fetchone()) is not None
+
+
+async def test_prune_protects_liked_and_skips_below_threshold(db):
+    papers = PapersRepo(db)
+    for aid, ts in (("old", "2020-01-01 00:00:00"),
+                    ("mid", "2020-01-02 00:00:00"),
+                    ("new", "2020-01-03 00:00:00")):
+        await papers.save_metadata({**PAPER, "arxiv_id": aid})
+        await db.conn.execute(
+            "UPDATE paper_cache SET created_at = ? WHERE arxiv_id = ?", (ts, aid)
+        )
+    await db.conn.commit()
+    await PreferencesRepo(db).record("old", "like", 1.0, None)
+    assert await papers.count() == 3
+
+    deleted = await papers.prune(2)
+    assert deleted == 1
+    assert await papers.count() == 2
+    assert await papers.get("old") is not None
+    assert await papers.get("mid") is None
+
+    assert await papers.prune(10) == 0
+    assert await papers.count() == 2
+    assert await papers.get("old") is not None
 
 
 def test_migrate_legacy_db_copies_once(tmp_path, monkeypatch):
