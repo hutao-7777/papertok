@@ -29,6 +29,10 @@ PAPER = {"arxiv_id": "a1", "title": "quantum error correction", "authors": [], "
          "year": 2024, "primary_category": "cs.CL", "categories": ["cs.CL"]}
 PAPER2 = {"arxiv_id": "a2", "title": "quantum annealing benchmarks", "authors": [], "abstract": "",
           "year": 2024, "primary_category": "cs.CL", "categories": ["cs.CL"]}
+PAPER3 = {"arxiv_id": "a3", "title": "photonics survey", "authors": [], "abstract": "",
+          "year": 2024, "primary_category": "cs.CL", "categories": ["cs.CL"]}
+PAPER4 = {"arxiv_id": "a4", "title": "banana sorting algorithms", "authors": [], "abstract": "",
+          "year": 2024, "primary_category": "cs.CL", "categories": ["cs.CL"]}
 
 
 async def test_profile_service_record_and_rebuild(repos):
@@ -98,3 +102,42 @@ async def test_warm_content_recommendation_and_log(repos):
     assert any(r["strategy"] in ("content", "collaborative", "explore") for r in recs)
     assert all(r["paper"].get("arxiv_id") != "a1" for r in recs)
     assert len(await repos["reclog"].recent(50)) == len(recs)
+
+
+async def test_view_and_dislike_papers_excluded_from_recommendations(repos):
+    cfg = AgentConfig.load(_env={})
+    for paper in (PAPER, PAPER2, PAPER3, PAPER4):
+        await repos["papers"].save_metadata(paper)
+    # a1 liked 10x → warm path + cs.CL top category
+    for _ in range(10):
+        await repos["prefs"].record("a1", "like", 1.0)
+    # a2 viewed, a3 disliked → must never be recommended again
+    await repos["prefs"].record("a2", "view", 1.0)
+    await repos["prefs"].record("a3", "dislike", 1.0)
+    await ProfileService(
+        repos["prefs"], repos["profile"], repos["papers"]
+    ).rebuild()
+    provider = FakeProvider(hits=[])
+    svc = RecommendService(cfg, repos["papers"], repos["profile"], repos["prefs"],
+                           repos["subs"], repos["reclog"], provider)
+    recs = await svc.recommend(10)
+    ids = {r["paper"]["arxiv_id"] for r in recs}
+    # Both content and collaborative lanes exclude liked/viewed/disliked.
+    assert ids == {"a4"}
+    assert all(r["strategy"] in ("content", "collaborative") for r in recs)
+
+
+async def test_content_score_rewards_keyword_hits(repos):
+    cfg = AgentConfig.load(_env={})
+    await repos["papers"].save_metadata(PAPER)   # a1: contains "quantum"
+    await repos["papers"].save_metadata(PAPER4)  # a4: no profile keyword
+    provider = FakeProvider(hits=[])
+    svc = RecommendService(cfg, repos["papers"], repos["profile"], repos["prefs"],
+                           repos["subs"], repos["reclog"], provider)
+    profile = {"top_categories": {"cs.CL": 1.0}, "top_keywords": ["quantum"]}
+    recs = await svc._content_recommend(profile, 10)
+    scores = {r["paper"]["arxiv_id"]: r["score"] for r in recs}
+    assert set(scores) == {"a1", "a4"}
+    assert isinstance(scores["a1"], float)
+    assert isinstance(scores["a4"], float)
+    assert scores["a1"] > scores["a4"]

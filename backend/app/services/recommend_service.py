@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 
 from ..config import AgentConfig
+from ..domain.profile import tokenize_keywords
 from ..infra.db.repositories import (
     PapersRepo, PreferencesRepo, ProfileRepo, RecLogRepo, SubscriptionsRepo,
 )
@@ -124,28 +125,47 @@ class RecommendService:
 
     # ── Content / collaborative / explore ────────────────────────────────
 
+    async def _excluded_ids(self) -> set[str]:
+        """Papers already liked, viewed, or disliked (never re-recommend)."""
+        excluded = set(await self.preferences.liked_ids(limit=10000))
+        for event_type in ("view", "dislike"):
+            events = await self.preferences.list_events(
+                limit=10000, event_type=event_type
+            )
+            excluded.update(
+                e["arxiv_id"] for e in events if e.get("arxiv_id")
+            )
+        return excluded
+
     async def _content_recommend(self, profile: dict, n: int) -> list[dict]:
         top_categories = profile.get("top_categories", {})
         num_cats = min(3, len(top_categories))
         if num_cats == 0 or n <= 0:
             return []
         per_cat = max(5, n // num_cats)
-        excluded = set(await self.preferences.liked_ids(limit=200))
+        excluded = await self._excluded_ids()
+        top_keywords = {kw for kw in (profile.get("top_keywords") or []) if kw}
         recs: list[dict] = []
         for cat, weight in sorted(top_categories.items(), key=lambda kv: -kv[1])[:3]:
             try:
                 papers = await self.papers.get_by_category(cat, per_cat * 2)
             except Exception:
+                logger.exception("category lookup failed for %s", cat)
                 continue
             for p in papers:
                 if p["arxiv_id"] in excluded:
                     continue
+                # Keyword-hit bonus: count distinct profile keywords present in
+                # title+abstract, scaled to a bounded +1.0 at 3+ hits.
+                text = f"{p.get('title', '')} {p.get('abstract', '')}"
+                hits = len(top_keywords & set(tokenize_keywords(text)))
+                bonus = min(1.0, hits / 3.0)
                 recs.append(
                     {
                         "paper": p,
                         "reason": f"基于你感兴趣的 {cat} 领域",
                         "strategy": "content",
-                        "score": weight * (p.get("quality_score") or 5.0) / 10.0,
+                        "score": weight * (p.get("quality_score") or 5.0) / 10.0 + bonus,
                     }
                 )
                 if len(recs) >= n:
@@ -155,12 +175,12 @@ class RecommendService:
     async def _collaborative_filter(self, profile: dict, n: int) -> list[dict]:
         if n <= 0:
             return []
-        liked = set(await self.preferences.liked_ids(limit=50))
+        excluded = await self._excluded_ids()
         recs: list[dict] = []
         for cat in profile.get("top_categories", {}):
             papers = await self.papers.get_by_category(cat, 10)
             for p in papers:
-                if p["arxiv_id"] in liked:
+                if p["arxiv_id"] in excluded:
                     continue
                 recs.append(
                     {
