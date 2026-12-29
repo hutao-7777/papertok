@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import logging
+
 from ..config import AgentConfig
 from ..infra.db.repositories import (
     PapersRepo, PreferencesRepo, ProfileRepo, RecLogRepo, SubscriptionsRepo,
 )
 from ..infra.sources.base import PaperProvider
+
+logger = logging.getLogger(__name__)
 
 _DEFAULT_CATEGORIES = ["cs.AI", "cs.CL", "cs.LG", "cs.CV"]
 
@@ -80,6 +84,7 @@ class RecommendService:
                 query, limit=min(limit * 3, 100), lane="recent"
             )
         except Exception:
+            logger.exception("cold start recommendation fetch failed")
             return []
         recs: list[dict] = []
         for paper in result.hits[:limit]:
@@ -87,7 +92,10 @@ class RecommendService:
             try:
                 await self.papers.save_metadata(d)
             except Exception:
-                pass
+                logger.exception(
+                    "cold start metadata cache failed for %s",
+                    d.get("arxiv_id", "?"),
+                )
             d.pop("raw", None)
             recs.append(
                 {
@@ -103,6 +111,7 @@ class RecommendService:
         try:
             subs = await self.subscriptions.active()
         except Exception:
+            logger.exception("cold start subscription lookup failed")
             subs = []
         cats: list[str] = []
         for sub in subs:
@@ -122,16 +131,6 @@ class RecommendService:
             return []
         per_cat = max(5, n // num_cats)
         excluded = set(await self.preferences.liked_ids(limit=200))
-        recs = await self._content_candidates(top_categories, n, per_cat, excluded)
-        if not recs:
-            # Tiny cache: every profile-relevant paper was already liked. Fall
-            # back to including them so the warm feed is never empty.
-            recs = await self._content_candidates(top_categories, n, per_cat, set())
-        return recs[:n]
-
-    async def _content_candidates(
-        self, top_categories: dict, n: int, per_cat: int, excluded: set[str]
-    ) -> list[dict]:
         recs: list[dict] = []
         for cat, weight in sorted(top_categories.items(), key=lambda kv: -kv[1])[:3]:
             try:

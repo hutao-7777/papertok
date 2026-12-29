@@ -27,6 +27,8 @@ async def repos(tmp_path):
 
 PAPER = {"arxiv_id": "a1", "title": "quantum error correction", "authors": [], "abstract": "",
          "year": 2024, "primary_category": "cs.CL", "categories": ["cs.CL"]}
+PAPER2 = {"arxiv_id": "a2", "title": "quantum annealing benchmarks", "authors": [], "abstract": "",
+          "year": 2024, "primary_category": "cs.CL", "categories": ["cs.CL"]}
 
 
 async def test_profile_service_record_and_rebuild(repos):
@@ -83,6 +85,7 @@ async def test_cold_start_prefers_scored_cache(repos):
 async def test_warm_content_recommendation_and_log(repos):
     cfg = AgentConfig.load(_env={})
     await repos["papers"].save_metadata(PAPER)
+    await repos["papers"].save_metadata(PAPER2)
     svc = ProfileService(repos["prefs"], repos["profile"], repos["papers"])
     # 10+ interactions → warm path
     for _ in range(10):
@@ -93,4 +96,5 @@ async def test_warm_content_recommendation_and_log(repos):
                            repos["subs"], repos["reclog"], provider)
     recs = await rec.recommend(10, save_log=True)
     assert any(r["strategy"] in ("content", "collaborative", "explore") for r in recs)
+    assert all(r["paper"].get("arxiv_id") != "a1" for r in recs)
     assert len(await repos["reclog"].recent(50)) == len(recs)
