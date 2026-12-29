@@ -1,11 +1,7 @@
-# Pinned with == to the versions installed and verified in the local dev
-# environment (pip freeze, 2026-07). Dev/test dependencies live in
-# requirements-dev.txt.
+# Runtime dependencies (versions pinned to the verified local dev env).
 fastapi==0.139.2
 uvicorn[standard]==0.51.0
 pydantic==2.12.5
 httpx==0.28.1
-arxiv==4.0.0
-chromadb==1.5.9
 python-dotenv==1.2.2
 aiosqlite==0.22.1

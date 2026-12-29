@@ -6,19 +6,34 @@ Priority: environment variables > SQLite settings table > built-in defaults.
 import os
 import sqlite3
 from dataclasses import MISSING, dataclass, fields
+from pathlib import Path
 from typing import Any, Optional
 
 from dotenv import load_dotenv
 
 # Load .env (if present) into the process environment before anything reads
-# os.environ.  Existing environment variables always take precedence.
+# os.environ. Existing environment variables always take precedence.
 load_dotenv()
 
 
-# ---------------------------------------------------------------------------
-# Env-var → config-field mapping (only for fields whose env var name differs
-# from the UPPER_CASE field name, or that need a special name).
-# ---------------------------------------------------------------------------
+def _base_dir() -> Path:
+    """Project base directory used to resolve relative data paths.
+
+    In the repo checkout (``docker-compose.yml`` sits next to ``backend/``) the
+    repo root wins; inside the Docker image (``/app``) the backend directory is
+    used instead.
+    """
+    backend_dir = Path(__file__).resolve().parents[1]
+    repo_root = backend_dir.parent
+    if (repo_root / "docker-compose.yml").exists():
+        return repo_root
+    return backend_dir
+
+
+def _default_db_path() -> str:
+    return str(_base_dir() / "data" / "paperagent.db")
+
+
 _ENV_VAR_MAP: dict[str, str] = {
     "DEEPSEEK_API_KEY": "llm_api_key",
     "LLM_MODEL": "llm_model",
@@ -39,16 +54,12 @@ _ENV_VAR_MAP: dict[str, str] = {
     "PAPER_CACHE_MAX": "paper_cache_max",
     "QUALITY_CACHE_DAYS": "quality_cache_days",
     "DB_PATH": "db_path",
-    "CHROMA_PATH": "chroma_path",
 }
+
 
 @dataclass
 class AgentConfig:
-    """Runtime configuration for the PaperAgent backend.
-
-    All values can be overridden via environment variables or the SQLite
-    ``settings`` table.  See :meth:`load` for the resolution order.
-    """
+    """Runtime configuration for the PaperAgent backend."""
 
     # ── LLM ──────────────────────────────────────────────────────────────
     llm_provider: str = "deepseek"
@@ -61,7 +72,7 @@ class AgentConfig:
     # ── Search ───────────────────────────────────────────────────────────
     target_min: int = 20
     target_max: int = 200
-    max_iterations: int = 1
+    max_iterations: int = 5
     retrieval_lane_limit: int = 100
 
     # ── Quality Scoring ──────────────────────────────────────────────────
@@ -80,8 +91,7 @@ class AgentConfig:
     quality_cache_days: int = 90
 
     # ── DB ───────────────────────────────────────────────────────────────
-    db_path: str = "./data/paperagent.db"
-    chroma_path: str = "./data/chroma"
+    db_path: str = ""  # resolved in load(); empty → default data dir
 
     # ------------------------------------------------------------------
     # Helpers
@@ -89,12 +99,10 @@ class AgentConfig:
 
     @classmethod
     def _field_types(cls) -> dict[str, type]:
-        """Return ``{field_name: python_type}`` for every declared field."""
         return {f.name: f.type for f in fields(cls)}
 
     @classmethod
     def _convert_value(cls, key: str, raw: str) -> Any:
-        """Cast a string *raw* to the type declared on field *key*."""
         typ = cls._field_types().get(key, str)
         if typ is bool:
             return raw.lower() in ("true", "1", "yes")
@@ -108,34 +116,13 @@ class AgentConfig:
 
     @classmethod
     def load(cls, db_path: Optional[str] = None, *, _env: Optional[dict] = None) -> "AgentConfig":
-        """Load configuration from environment → SQLite → defaults.
-
-        Resolution order (highest priority first):
-
-        1. Environment variables (e.g. ``DEEPSEEK_API_KEY``, ``LLM_MODEL``)
-        2. SQLite ``settings`` table (if *db_path* is reachable)
-        3. Dataclass field defaults
-
-        Parameters
-        ----------
-        db_path:
-            Path to the SQLite database.  When *None* the default
-            ``./data/paperagent.db`` is tried.
-
-        Returns
-        -------
-        AgentConfig
-            A fully resolved configuration instance.
-        """
-        # 1. Start with defaults (skip fields without a default)
+        """Load configuration from environment → SQLite → defaults."""
         kwargs: dict[str, Any] = {
-            f.name: f.default
-            for f in fields(cls)
-            if f.default is not MISSING
+            f.name: f.default for f in fields(cls) if f.default is not MISSING
         }
 
-        # 2. Overlay SQLite settings table (if accessible)
-        sqlite_path = db_path or kwargs.get("db_path", "./data/paperagent.db")
+        # 1. SQLite settings overlay (if reachable)
+        sqlite_path = db_path or _default_db_path()
         try:
             with sqlite3.connect(sqlite_path) as conn:
                 conn.row_factory = sqlite3.Row
@@ -144,29 +131,32 @@ class AgentConfig:
                 key = row["key"]
                 if key in kwargs:
                     kwargs[key] = cls._convert_value(key, row["value"])
-        except sqlite3.Error:
-            # SQLite file may not exist yet or schema may be missing;
-            # this is fine — just continue with env vars and defaults.
+        except (sqlite3.Error, OSError):
             pass
 
-        # 3. Overlay environment variables (highest priority)
-        # Build a reverse map: field_name → list of env var names
+        # 2. Environment overlay (highest priority)
         env_source = _env if _env is not None else os.environ
         field_to_env: dict[str, list[str]] = {}
         for env_name, field_name in _ENV_VAR_MAP.items():
             field_to_env.setdefault(field_name, []).append(env_name)
-
-        # Also allow every field's UPPER_CASE name as an env var
         for field_name in kwargs:
             env_upper = field_name.upper()
             if env_upper not in _ENV_VAR_MAP:
                 field_to_env.setdefault(field_name, []).append(env_upper)
-
         for field_name, env_names in field_to_env.items():
             for env_name in env_names:
                 raw = env_source.get(env_name)
                 if raw is not None and raw != "":
                     kwargs[field_name] = cls._convert_value(field_name, raw)
-                    break  # first non-empty env var wins
+                    break
+
+        # 3. Resolve db_path (explicit arg wins; relative paths → base dir)
+        if db_path:
+            kwargs["db_path"] = db_path
+        raw_path = str(kwargs.get("db_path") or "")
+        if not raw_path:
+            kwargs["db_path"] = _default_db_path()
+        elif not Path(raw_path).is_absolute():
+            kwargs["db_path"] = str((_base_dir() / raw_path).resolve())
 
         return cls(**kwargs)
